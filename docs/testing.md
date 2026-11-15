@@ -139,8 +139,10 @@ The lease and the flags (`core/src/kernel/tests.rs`,
 - `permit_written_with_torque_off_never_grants` - a request written
   under torque off grants nothing once torque comes back on.
 - `limit_flags_name_the_governor` - each bit alone: ceiling in OpenLoop,
-  yield after a Current-mode stall, endstop past a soft wall, permit
-  with the endstop dropped.
+  yield after a Current-mode press over `i_cont`, endstop past a soft
+  wall, permit with the endstop dropped, the goal capping a Velocity
+  drive and not an OpenLoop one, a long hold over `i_cont` folding
+  nothing, the rail fold binding on a sag into its band.
 - `permit_write_bumps_the_generation_only_when_set` - only a committed
   true with torque on grants; a torque-off request, false, a span that
   misses the byte and a staged HOLD write do not, and one span over
@@ -166,7 +168,7 @@ The limiter on the plant rig (`integration/tests/torque_limit.rs`):
   1000 counts/s is over 1.1x the limit only within the first
   millisecond, no fault.
 - `openloop_stall_yields_like_closed_loop` - Yield response: the limit
-  folds to the yield value no sooner than `stall_time_ticks` and within
+  folds to `i_cont_counts` no sooner than `stall_time_ticks` and within
   100 ms after it, and stays folded on every tick of the next second.
 - `openloop_stall_faults_on_the_boot_response` - Fault response: STALL
   latches in the same window and the drive disables.
@@ -180,9 +182,9 @@ The limiter on the plant rig (`integration/tests/torque_limit.rs`):
 - `blind_band_caps_at_i_lim_when_r_is_known` - a limit of 200, under the
   floor's 239-count stall current: most ticks sit under the floor, each
   at a duty stalling at 95 to 100% of the limit, mean within 1.1x.
-- `yield_fold_reaches_the_blind_band` - after a fold to a yield of 168
-  the blind band holds the yield the same way for the whole second
-  after it, mean within 1.2x.
+- `yield_fold_reaches_the_blind_band` - after a fold to an `i_cont` of
+  168 the blind band holds it the same way for the whole second after
+  it, mean within 1.2x.
 - `virgin_blind_band_passes_to_the_window_floor` - with `r_q12` at 0
   the duty never goes under the floor and sits there pinned, at the
   floor's stall current.
@@ -258,8 +260,9 @@ The servo's limits and the stall-safe plan (`limits.rs`):
 - `the_lease_is_held_only_behind_torque_on` - a permit written with
   torque off is not held, a held one is due every 250 ms, torque off
   drops it, and a stream over 750 ms with it held is refused.
-- `stall_settings_above_the_limit_are_warned` - a yield not under the
-  limit and a collision trip over twice it are warned in plain words.
+- `stall_settings_above_the_limit_are_warned` - a continuous current
+  not under the limit and a collision trip over twice it are warned in
+  plain words; the trip's boot value (off) is not.
 
 The run order and cal's sequence (`run.rs`):
 
@@ -365,8 +368,6 @@ The jam check (`exp/jam.rs`, `exp/sag.rs`):
 - `a_reversal_past_a_soft_limit_is_flipped_in_ram` - reversed under the
   low soft limit, one pulse reads it, the refused pulse back is never
   written, one RAM flip, mid travel without pressing the stop.
-- `a_latch_is_acknowledged_at_rest_and_resumed_once` - a drive_reversed
-  latch: rest, one flip, goal 0 then torque on, never a second flip.
 - `reversed_in_a_stoppers_give_ends_at_the_stop` - the test stops yield
   90 counts an amp (low, first contact 30 counts out from the press
   depth) and 40 (high, 20 out); reversed 2 to 15 counts inside first
@@ -389,7 +390,13 @@ The jam check (`exp/jam.rs`, `exp/sag.rs`):
   stop, a jam stiff or at a stop within 2 s, a dead pot at the sensor,
   an open winding at the motor; no press past the class's budget or over
   250 mA (3% over from a creeping pulse's projection), no arrival over 3
-  counts/ms, no refused duty written. Prints its table.
+  counts/ms, no refused duty written. A dead pot that ends at the sensor
+  is the one case the check cannot know reached a stop. With the stop
+  unseen a rung's step can carry a stalled winding over the mid-travel
+  probe cap (the largest in the sweep: plastic, 8.4 V, no stored R,
+  270.4 mA for 43.6 ms against a 225 mA cap), so the probe cap is not
+  held there: the press is bounded by the hold current of the class's
+  gears, with no allowance, and by the budget. Prints its table.
 - `the_sweep_holds_with_the_stored_r` - the same every 50 counts with
   the winding R stored.
 
@@ -539,17 +546,24 @@ full baud matrix (0.5 M / 1 M / 2 M / 3 M).
   OpenLoop over Open (the openloop window must book mostly OpenLoop), TEL
   and banking ticks too (OpenLoop's on the Closed rows, as are its event
   ticks), a tick that closed a
-  tick-load window apart from all of these, and SLOW-due ticks, SLOW finish ticks and a thermal close as events. Each
+  tick-load window apart from all of these, and SLOW-due ticks and SLOW finish ticks as events. Each
   window prints (and with `BUDGET_OUT` saves) its rows in ticks and us and
   its raw records as it ends; the window image (`osc-dev-v006 scripts/build-image.sh
   --window`, `--features bench-window`) adds gamma(k) for k = 2, 4, 10, 20,
   the ticks of 30 us or more by arm and the longest entry lateness, which
   the standard bench image skips and says so; a red run names the
-  window, the component, the measured ticks and us, and the budget. "hold
+  window, the component, the measured ticks and us, and the budget. The
+  TEL stepping window's Closed TEL row is held as its TEL ticks' mean over
+  the stepping window's plain Closed ticks of the same run, the same steps
+  with no TEL: its own plain ticks are the few between its bursts and on
+  the centring move, and their mean moves from run to run. The report
+  prints the probe's row and that figure and says which was held; with
+  `BUDGET_WINDOWS` leaving the stepping window out the row is printed and
+  not held. "hold
   raw pos" (a goal from raw `pos`) is report-only. "seated" runs only when
   `BUDGET_WINDOWS` names it: with the horn clamped at mid travel it holds a
-  goal past the clamp, so the thermometer tracks a seat, the SLOW block's
-  dearest path.
+  goal past the clamp, a press at the current limit on a still shaft that
+  the SLOW stages run under.
 
 - **turnaround** (`turnaround.rs`) - instruction wire-end -> status break
   fall, per baud, for ping, read and write. With the kernel above the bus a
