@@ -13,8 +13,8 @@ use osc_servo_core::pos_lut::POINTS;
 use super::support::TelSample;
 use osc_servo_core::traits::{Dispatch, Dispatched, Reply, Request, RequestCtx};
 use osc_servo_core::{
-    BaudRate, CalibSense, CalibSenseExt, ConfigDefaults, ControlTable, ProtectionSeed, Reboot,
-    RegionStorage, Session, Shared,
+    BaudRate, CalibSense, CalibSenseExt, ConfigDefaults, ControlTable, ProtectionDefaults,
+    ProtectionSeed, Reboot, RegionStorage, Session, Shared,
 };
 use osc_servo_drivers::bus::{LinkDiag, ServoBus};
 use osc_servo_drivers::tel::{TelChannel, TelLane};
@@ -26,13 +26,34 @@ use super::providers::{
 use super::store::RamStore;
 use crate::plant::TIMING;
 
-// The osc-dev-v006 board file's values (`DEV_V006_SENSE`, `_SENSE_EXT`,
-// `_PROTECTION`, `_BEMF_MIN_TICKS`, `_I_SETTLE_GAIN`, `_DEFAULTS`), written
-// by build.rs from the file the board image is built from: the one host
-// mirror, which the fake adapter and the class-default tests read from
-// here. Per-servo board facts override the sense chain through
+// Every board file's values, written by build.rs from the files the board
+// images are built from and held to the image's value rules: osc-dev-v006's
+// `DEV_V006_SENSE`, `_SENSE_EXT`, `_PROTECTION`, `_BEMF_MIN_TICKS`,
+// `_RAIL_FLOOR_MV`, `_I_SETTLE_GAIN`, `_NTC_SITE`, `_CHARACTERIZATION`,
+// `_BOARD` and `_DEFAULTS` (the one host mirror, which the fake adapter
+// and the class-default tests read from here), and
+// `BOARD_FILES`. Per-servo board facts override the sense chain through
 // [`SimServo::set_sense`].
-include!(concat!(env!("OUT_DIR"), "/dev_v006_board.rs"));
+include!(concat!(env!("OUT_DIR"), "/board_files.rs"));
+
+/// A servo board file as the sim seeds it.
+#[derive(Copy, Clone)]
+pub struct BoardFile {
+    /// The board's directory under `firmware/boards`.
+    pub name: &'static str,
+    pub sense: CalibSense,
+    pub defaults: ConfigDefaults,
+    pub protection: ProtectionDefaults,
+}
+
+/// `DEV_V006_RAIL_FLOOR_MV` through the terminal divider, as the image's
+/// `Precomputed` hands it the kernel.
+pub const DEV_V006_RAIL_FLOOR_COUNTS: u16 = osc_servo_core::regions::config::vmotor_counts(
+    DEV_V006_RAIL_FLOOR_MV,
+    DEV_V006_SENSE.vmotor_div_top as u32,
+    DEV_V006_SENSE.vmotor_div_bot as u32,
+    DEV_V006_SENSE.vdd_mv,
+);
 
 pub struct SimServo {
     /// Leaked per bringup, as the TEL channel: the row copies read the
@@ -167,6 +188,9 @@ impl SimServo {
         shared
             .table
             .seed_calib_sense(&seed.sense, &seed.sense_ext, TIMING.pwm_arr);
+        shared
+            .table
+            .seed_calib_board(&DEV_V006_BOARD, DEV_V006_NTC_SITE);
         // Default UID: the id repeated -- distinct per servo, predictable for
         // ENUM tests; override via `seed_uid` where prefix structure matters.
         // A reboot passes the live one back in: the UID is silicon (ESIG on

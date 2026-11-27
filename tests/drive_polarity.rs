@@ -1,8 +1,8 @@
 //! A motor wired the other way round from `drive_polarity`, and a load on
 //! a hold, on the bench MG90 plant with its saved set, the mg90-a position
 //! table and the soft limits of its 2S pilot envelope. The kernel does not
-//! read the wiring at run time: `drive_polarity` is a calibration fact
-//! under the plant stamp (protocol sec 5.7). A wrong one inverts every
+//! read the wiring at run time: `drive_polarity` is a calibration fact the
+//! identification writes (protocol sec 5.7). A wrong one inverts every
 //! closed loop and the soft-limit walls with it, and what ends the run is
 //! what ends any losing drive, the position error timer and the press. A
 //! load the limit cannot hold is the press's case too.
@@ -12,7 +12,7 @@ mod support;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::plant::FakeIo;
 use osc_servo_core::kernel::phases::loops::faults::{
-    BIT_OVER_CURRENT, CODE_DATA, CODE_NONE, CODE_POSITION_ERROR, CODE_STALL,
+    BIT_OVER_CURRENT, CODE_CONFIG, CODE_NONE, CODE_POSITION_ERROR, CODE_STALL,
 };
 use osc_servo_core::kernel::phases::loops::limits::flag;
 use osc_servo_core::kernel::{DECIM_MED, TICK_HZ as KERNEL_HZ};
@@ -131,8 +131,7 @@ impl Servo {
         })
     }
 
-    /// A committed `drive_polarity` write, as the dispatcher lands one: a
-    /// covered write, so the stamp reads stale from here.
+    /// A committed `drive_polarity` write, as the dispatcher lands one.
     fn write_polarity(&self, polarity: bool) {
         self.sh.config_commit_begin();
         self.sh
@@ -303,7 +302,7 @@ fn a_reversed_motor_runs_to_its_stop_and_a_timer_latches() {
 /// stop: at the rig's equal 500 ms, `position_error` latches with no fold,
 /// as under Fault. With the timer at 2 s the fold comes first, and the
 /// timer does not run while it is latched: the servo holds the stop at
-/// `i_cont_counts`, YIELD set, drive on and no fault, to 3 s.
+/// `yield_current_counts`, YIELD set, drive on and no fault, to 3 s.
 #[test]
 fn a_reversed_motor_under_yield_holds_its_stop_once_folded() {
     for (error_ms, code) in [(500, CODE_POSITION_ERROR), (2000, CODE_NONE)] {
@@ -316,7 +315,7 @@ fn a_reversed_motor_under_yield_holds_its_stop_once_folded() {
                     t.config.fault_cfg.pos_error_time_ticks = error_ms * MS;
                     t.control.lifecycle.goal_position = MID as i32 + 200 * dir;
                 });
-                let i_cont = s.sh.table.with(|t| t.config.limits.i_cont_counts);
+                let yield_current = s.sh.table.with(|t| t.config.limits.yield_current_counts);
                 s.p.swapped = true;
                 s.stops = true;
                 s.control(|c| c.torque_enable = true);
@@ -330,7 +329,7 @@ fn a_reversed_motor_under_yield_holds_its_stop_once_folded() {
                 if code == CODE_NONE {
                     assert!(s.limit_flags() & flag::YIELD != 0, "{case}: no fold");
                     let i_lim = s.sh.table.with(|t| t.telemetry.estimates.i_lim_counts);
-                    assert_eq!(i_lim, i_cont, "{case}");
+                    assert_eq!(i_lim, yield_current, "{case}");
                     assert!(
                         matches!(s.k.io.motor.last, Some(MotorCmd::Drive { .. })),
                         "{case}: {:?}",
@@ -447,8 +446,8 @@ fn a_locked_rotor_latches_stall_on_either_wiring() {
     }
 }
 
-/// A `drive_polarity` write runs as written, never stamped: no data state
-/// refuses the next enable, so the loop runs under the new polarity and a
+/// A `drive_polarity` write runs as written: no data state refuses the
+/// next enable, so the loop runs under the new polarity and a
 /// motor wired the other way round goes to its goal. A wrong value is the
 /// reversed-motor pins' case: the shaft runs to its stop and a timer
 /// latches.
@@ -513,7 +512,7 @@ fn a_hand_tuned_nonzero_set_runs_as_written() {
         drove |= matches!(s.k.io.motor.last, Some(MotorCmd::Drive { .. }));
     }
     assert!(drove, "observer gain 0: enabled");
-    assert_ne!(s.code(), CODE_DATA, "observer gain 0");
+    assert_ne!(s.code(), CODE_CONFIG, "observer gain 0");
 }
 
 /// An OpenLoop drive overpowered by a push mid travel from the enable: the
