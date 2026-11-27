@@ -6,14 +6,15 @@
 //! `i = (duty*vbus >> 15 - ke*omega) / R`. Units loose on purpose -
 //! deterministic qualitative behaviour, not fidelity.
 
-use osc_servo_core::estimator::bemf::RECIP_ARR_SHIFT;
-use osc_servo_core::estimator::window;
+use crate::sim::DEV_V006_SENSE;
+use osc_servo_core::estimator::bemf::{self, RECIP_ARR_SHIFT};
+use osc_servo_core::estimator::{pot_current, window};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::pos_lut::{self, POINTS};
 use osc_servo_core::regions::config::ms_ticks;
 use osc_servo_core::stamp;
 use osc_servo_core::{
-    ControlIo, ControlTable, DecayMode, ImageState, Kernel, KernelTiming, Mode, Motor, MotorCmd,
+    ControlIo, ControlTable, ImageState, Kernel, KernelTiming, Mode, Motor, MotorCmd,
     RegionStorage, SensorFrame, Sensors, Shared, StallResponse, TelStream,
 };
 
@@ -64,10 +65,19 @@ pub const TIMING: KernelTiming = KernelTiming {
     dt_med_q32: ((1u64 << 32) / 2000) as u32,
     vbus_scale_q15: VBUS_SCALE_Q15,
     bias_brake_min_ticks: 960,
-    v_trough_min_ticks: 0,
     bemf_min_ticks: 0,
     bridge_min_ticks: 27,
     i_settle_gain: window::SettleGain::UNITY,
+    brush_dev_max: bemf::brush_dev_max(
+        DEV_V006_SENSE.shunt_r_mohm,
+        DEV_V006_SENSE.gain_milli,
+        DEV_V006_SENSE.vdd_mv,
+    ),
+    amps_per_count_q17: pot_current::amps_per_count_q17(
+        DEV_V006_SENSE.shunt_r_mohm,
+        DEV_V006_SENSE.gain_milli,
+        DEV_V006_SENSE.vdd_mv,
+    ),
 };
 
 pub struct FakeSensors;
@@ -130,6 +140,7 @@ pub fn seed(shared: &Shared) {
         c.loop_velocity.j_ff_q88 = 0;
         c.loop_position.p_kp_q88 = 1024;
         c.loop_position.pos_deadband_counts = 8;
+        c.loop_position.speed_ceiling_cps = 3000;
         c.loop_position.velocity_limit_cps = 3000;
         c.loop_position.accel_limit_q88 = 50 << 8;
         c.limits.current_limit_counts = 1200;
@@ -143,7 +154,6 @@ pub fn seed(shared: &Shared) {
         // inside the 12-bit span above BIAS: the plant's samples clamp at 4095
         c.limits.oc_trip_counts = 1800;
         c.limits.oc_trip_ticks = 4;
-        c.limits.openloop_decay = DecayMode::Slow;
         c.limits.openloop_zero_brake = true;
         c.limits.thermal_tau_s = 4;
         c.thermal.cutoff_cc = 10000;
@@ -160,7 +170,6 @@ pub fn seed(shared: &Shared) {
         let cal = &mut t.calib;
         cal.sense.i_window_min_ticks = 100;
         cal.sense.v_window_min_ticks = 100;
-        cal.winding.r0_q12 = 8192;
         cal.motor.ke_vpc_q = 256;
         cal.motor.r_q12 = 8192;
         cal.motor.recip_ke_q = 16 << 10;
@@ -175,7 +184,7 @@ pub fn seed(shared: &Shared) {
     shared.publish_data_state(ImageState::Loaded, ImageState::Loaded);
 }
 
-/// The host's stamp over the live set, as `osc ident` writes it last.
+/// The host's stamp over the live set, as `osc-ident` writes it last.
 pub fn stamp(shared: &Shared) {
     shared
         .table
@@ -201,6 +210,11 @@ pub fn vbus_raw(vmotor: u16) -> u16 {
 pub struct Plant {
     theta_q16: i64,
     omega_cps: i32,
+    /// The last write's duty. The chip's compares are preloaded and the
+    /// kernel writes before the trough, so a write loads there, between
+    /// pulses: the period up to the frame after a write runs half on the
+    /// write before it and half on it.
+    written: i16,
     /// Added to every current sample: a winding short or a sense fault.
     pub current_offset: i32,
 }
@@ -210,16 +224,17 @@ impl Plant {
         Self {
             theta_q16: (pos as i64) << 16,
             omega_cps: 0,
+            written: 0,
             current_offset: 0,
         }
     }
 
-    /// One FAST tick under the duty the kernel last wrote. Slow-decay
-    /// frames: the trough scan lands in the brake phase, so the shunt reads
-    /// its offset there.
+    /// One FAST tick after the kernel wrote `duty`. The trough scan lands
+    /// in the brake phase, so the shunt reads its offset there. The crest
+    /// sample sits in the window `duty` drives.
     pub fn step(&mut self, duty: i16) -> SensorFrame {
-        self.omega_cps +=
-            ((duty as i32 * DUTY_GAIN as i32) >> 15) - (self.omega_cps >> DECAY_SHIFT);
+        let drive = (core::mem::replace(&mut self.written, duty) as i32 + duty as i32) / 2;
+        self.omega_cps += ((drive * DUTY_GAIN as i32) >> 15) - (self.omega_cps >> DECAY_SHIFT);
         let coulomb = COULOMB_CPS as i32;
         if self.omega_cps > 0 {
             self.omega_cps = (self.omega_cps - coulomb).max(0);
@@ -228,7 +243,7 @@ impl Plant {
         }
         self.theta_q16 += ((self.omega_cps as i64) << 16) / 20_000;
         let pos = (self.theta_q16 >> 16).clamp(0, 4095) as u16;
-        let v = (duty as i32 * VBUS as i32) >> 15;
+        let v = (drive * VBUS as i32) >> 15;
         let i = (v - (self.omega_cps >> KE_SHIFT)) >> R_SHIFT;
         let mag = if duty >= 0 { i } else { -i };
         let sample = (BIAS as i32 + mag + self.current_offset).clamp(0, 4095) as u16;
@@ -241,7 +256,6 @@ impl Plant {
             vmotor_a_trough: va,
             vmotor_b: vb,
             vmotor_b_trough: vb,
-            vref_raw: 1489,
             vbus_raw: vbus_raw(VBUS),
             ntc_raw: 2048,
         }
@@ -298,6 +312,10 @@ pub struct RlPlant {
     theta_q16: i64,
     omega_q8: i32,
     i: i32,
+    /// `i` in 1/256 counts, so the lag settles on `i_ss` from either side.
+    i_q8: i32,
+    /// The last write's duty, as [`Plant`]'s.
+    written: i16,
     pub locked: bool,
     pub stop_lo: i32,
     pub stop_hi: i32,
@@ -316,6 +334,8 @@ impl RlPlant {
             theta_q16: (pos as i64) << 16,
             omega_q8: 0,
             i: 0,
+            i_q8: 0,
+            written: 0,
             locked: false,
             stop_lo: 0,
             stop_hi: 4095,
@@ -324,18 +344,21 @@ impl RlPlant {
         }
     }
 
-    /// One FAST tick under the duty the kernel last wrote. Zero duty is a
-    /// shorted winding: the back-EMF alone drives the current.
+    /// One FAST tick after the kernel wrote `duty`. Zero duty is a shorted
+    /// winding: the back-EMF alone drives the current. The crest sample
+    /// sits in the window `duty` drives.
     pub fn step(&mut self, duty: i16) -> SensorFrame {
-        let v = (duty as i32 * RL_VBUS as i32) >> 15;
+        let drive = (core::mem::replace(&mut self.written, duty) as i32 + duty as i32) / 2;
+        let v = (drive * RL_VBUS as i32) >> 15;
         let e = (self.omega_q8 >> 8) >> RL_KE_SHIFT;
         let current_at = |v: i32| ((((v - e) as i64) << 12) / self.r_q12 as i64) as i32;
         let i_ss = current_at(v);
         if self.low_l {
-            self.i = i_ss;
+            self.i_q8 = i_ss << 8;
         } else {
-            self.i += (i_ss - self.i) >> 2;
+            self.i_q8 += ((i_ss << 8) - self.i_q8) >> 2;
         }
+        self.i = (self.i_q8 + 128) >> 8;
         let rail = RL_VBUS as i32;
         let sensed = if self.low_l && duty != 0 {
             current_at(if duty > 0 { rail } else { -rail })
@@ -381,7 +404,6 @@ impl RlPlant {
             vmotor_a_trough: va,
             vmotor_b: vb,
             vmotor_b_trough: vb,
-            vref_raw: 1489,
             vbus_raw: vbus_raw(RL_VBUS),
             ntc_raw: 2048,
         }
@@ -450,13 +472,17 @@ mod tests {
             );
 
             let mut p = Plant::new(0);
+            // the write's first period runs half on the one before: the
+            // MEDIUM tick is read from the period after it
+            p.step(duty);
+            let start = p.omega_cps();
             let mut model = 0.0;
             for _ in 0..DECIM_MED {
                 let omega = p.omega_cps();
                 let i = current(p.step(duty));
                 model += m.b_i_q313 as f64 / 8192.0 * (i as f64 - fric(omega)) / DECIM_MED as f64;
             }
-            let rise = p.omega_cps() as f64;
+            let rise = (p.omega_cps() - start) as f64;
             assert!(
                 (model - rise).abs() <= rise / 16.0,
                 "duty {duty}: one MEDIUM tick from rest rose {rise} c/s, the model {model:.1}"
@@ -487,6 +513,8 @@ mod tests {
             let mut p = RlPlant::new(MID);
             p.locked = true;
             p.low_l = true;
+            // the write's first period runs half on the one before
+            p.step(duty);
             p.step(duty);
             assert!(
                 (p.current() as f64 - v / r).abs() <= 1.0,
@@ -518,6 +546,8 @@ mod tests {
             );
 
             let mut p = RlPlant::new(MID);
+            p.step(duty);
+            let start = p.omega_cps();
             let mut model = 0.0;
             for _ in 0..DECIM_MED {
                 let omega = p.omega_cps();
@@ -525,7 +555,7 @@ mod tests {
                 model += m.b_i_q313 as f64 / 8192.0 * (p.current() as f64 - fric(omega))
                     / DECIM_MED as f64;
             }
-            let rise = p.omega_cps() as f64;
+            let rise = (p.omega_cps() - start) as f64;
             assert!(
                 (model - rise).abs() <= rise / 16.0,
                 "duty {duty}: one MEDIUM tick from rest rose {rise} c/s, the model {model:.1}"

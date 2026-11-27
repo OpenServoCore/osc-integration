@@ -3,8 +3,9 @@
 //! friction, 5.7 counts of gear lash between the rotor and the pot, and a
 //! pot with 1.2 raw counts of noise that wanders +/-5 counts off the position
 //! table, the residual linearization leaves. A load torque, a heavier
-//! output, a held rotor and leads wired the other way round are the
-//! scenarios' knobs. [`rig`] is the bench MG90's saved gains and limits (2S
+//! output, a held rotor, leads wired the other way round and a brush
+//! contact's drop while the rotor turns ([`Contact`]) are the scenarios'
+//! knobs. [`rig`] is the bench MG90's saved gains and limits (2S
 //! rail, 280-count limit, deadband 12) over the plant's own motor model and
 //! [`kernel`] its kernel, both on the
 //! osc-dev-v006 board's window floors and shunt settle bands: the floor
@@ -13,6 +14,7 @@
 //! drive window short of the amplifier's settle low by the board's band for
 //! that width, the bands the kernel scales it back up by.
 
+use osc_servo_core::estimator::thermal::{ALPHA_Q26, NtcCfg, R_REF_CC, ntc_cc};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::pos_lut::{GRID, POINTS};
 use osc_servo_core::regions::config::ms_ticks;
@@ -21,9 +23,7 @@ use osc_servo_core::{
 };
 
 use crate::plant::{self, BIAS, FakeIo, FakeMotor, FakeSensors, lut_live, seed, vbus_raw};
-use crate::sim::{
-    DEV_V006_BEMF_MIN_TICKS, DEV_V006_I_SETTLE_GAIN, DEV_V006_SENSE, DEV_V006_V_TROUGH_MIN_TICKS,
-};
+use crate::sim::{DEV_V006_BEMF_MIN_TICKS, DEV_V006_I_SETTLE_GAIN, DEV_V006_SENSE};
 
 /// 7.1 V in vmotor-tap counts.
 pub const VBUS: f64 = 2880.0;
@@ -43,6 +43,8 @@ pub const LASH: f64 = 5.7;
 /// counts: a plant's `residual` unless set.
 pub const RESIDUAL: &[(f64, f64)] = &[(5.0, 60.0)];
 pub const ARR: u32 = 1200;
+/// The board NTC's reading, raw counts: steady, the board never warms.
+pub const NTC_RAW: u16 = 2048;
 
 /// A plant's rail and motor in the board's counts: the rail in vcounts, R
 /// in vcounts per ccount, Ke in vcounts per c/s, B in c/s per FAST tick
@@ -58,6 +60,33 @@ pub struct Motor {
     pub fv: f64,
 }
 
+/// What the brush contact drops beyond the winding's resistance while the
+/// rotor turns, odd in the current: nothing up to `from` ccounts, `slope`
+/// vcounts per ccount from there to `to`, and flat past it. At rest the
+/// contact holds still and drops nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Contact {
+    pub from: f64,
+    pub to: f64,
+    pub slope: f64,
+}
+
+impl Contact {
+    /// The drop at current `i`, vcounts, and its slope there.
+    pub fn at(&self, i: f64) -> (f64, f64) {
+        let a = i.abs();
+        let drop = i.signum() * self.slope * (a.min(self.to) - self.from).max(0.0);
+        (
+            drop,
+            if a > self.from && a < self.to {
+                self.slope
+            } else {
+                0.0
+            },
+        )
+    }
+}
+
 /// The bench MG90's, on its 2S rail.
 pub const MOTOR: Motor = Motor {
     vbus: VBUS,
@@ -68,10 +97,9 @@ pub const MOTOR: Motor = Motor {
     fv: FV,
 };
 
-/// The generic rig's timing with the board's Fast-decay trough and
-/// back-EMF observer floors and its shunt settle bands.
+/// The generic rig's timing with the board's back-EMF observer floor and
+/// its shunt settle bands.
 pub const TIMING: KernelTiming = KernelTiming {
-    v_trough_min_ticks: DEV_V006_V_TROUGH_MIN_TICKS,
     bemf_min_ticks: DEV_V006_BEMF_MIN_TICKS,
     i_settle_gain: DEV_V006_I_SETTLE_GAIN,
     ..plant::TIMING
@@ -143,6 +171,23 @@ pub struct Mg90 {
     /// The residual the pot wanders off the table by, `(amplitude,
     /// period)` sine lines in linearized counts, summed: `&[]` is none.
     pub residual: &'static [(f64, f64)],
+    /// The winding's L over its resistance, FAST ticks.
+    pub tau_e: f64,
+    /// The brush contact's drop while the rotor turns: `None` is none.
+    pub contact: Option<Contact>,
+    /// The last write's volts, `None` an open winding. The chip's compares
+    /// are preloaded and the kernel writes before the trough, so a write
+    /// loads there, between pulses: the period up to the frame after a
+    /// write runs half on the write before it and half on it, and a period
+    /// with an open half carries no current.
+    written: Option<f64>,
+    /// The volts the last period stepped ran on.
+    drive: Option<f64>,
+    /// The iron's loss conductance across the inductance, ccounts per
+    /// vcount: the shunt reads it times the drive window's volts across
+    /// the inductance on top of the winding current, along the drive. It
+    /// carries no torque and averages to nothing over a period. 0 is none.
+    pub window_g: f64,
 }
 
 impl Mg90 {
@@ -162,6 +207,11 @@ impl Mg90 {
             wide: None,
             sigma_raw: SIGMA_RAW,
             residual: RESIDUAL,
+            tau_e: TAU_E,
+            contact: None,
+            written: None,
+            drive: None,
+            window_g: 0.0,
         }
     }
 
@@ -177,8 +227,9 @@ impl Mg90 {
         })
     }
 
-    /// One FAST tick under `cmd`, with the chip's mapping: a zero width
-    /// coasts, Brake shorts the winding, Coast and Disabled open it.
+    /// One FAST tick after the kernel wrote `cmd`, with the chip's mapping:
+    /// a zero width coasts, Brake shorts the winding, Coast and Disabled
+    /// open it. The crest sample sits in the window `cmd` drives.
     pub fn step(&mut self, cmd: Option<MotorCmd>) -> SensorFrame {
         let m = self.motor;
         let wiring = if self.swapped { -1.0 } else { 1.0 };
@@ -190,10 +241,25 @@ impl Mg90 {
             Some(MotorCmd::Brake) => Some(0.0),
             _ => None,
         };
-        self.i = match volts {
-            Some(v) => {
-                self.i + ((v - m.ke * self.omega) / m.r - self.i) * (1.0 - (-1.0 / TAU_E).exp())
-            }
+        self.drive = core::mem::replace(&mut self.written, volts)
+            .zip(volts)
+            .map(|(a, b)| (a + b) / 2.0);
+        self.i = match self.drive {
+            // the contact's drop on its tangent at this current: the winding
+            // relaxes on R plus its slope, the step exact for the tangent
+            Some(v) => match self.contact.filter(|_| self.omega != 0.0) {
+                None => {
+                    self.i
+                        + ((v - m.ke * self.omega) / m.r - self.i)
+                            * (1.0 - (-1.0 / self.tau_e).exp())
+                }
+                Some(c) => {
+                    let (x, s) = c.at(self.i);
+                    let r = m.r + s;
+                    let target = (v - m.ke * self.omega - x + s * self.i) / r;
+                    self.i + (target - self.i) * (1.0 - (-r / m.r / self.tau_e).exp())
+                }
+            },
             None => 0.0,
         };
         let torque = self.i + self.load;
@@ -227,11 +293,15 @@ impl Mg90 {
         }
         let fwd = !matches!(cmd, Some(MotorCmd::Drive { reverse: true, .. }));
         let bridge_i = wiring * self.i * Self::settle(cmd);
-        let (sample, va, vb) = if fwd {
+        let (mut sample, va, vb) = if fwd {
             (bridge_i, m.vbus as u16, 0)
         } else {
             (-bridge_i, 0, m.vbus as u16)
         };
+        if self.window_g != 0.0 {
+            let along = if fwd { wiring } else { -wiring };
+            sample += self.window(cmd, along) * Self::settle(cmd);
+        }
         SensorFrame {
             pos,
             current: (BIAS as f64 + sample).round().clamp(0.0, 4095.0) as u16,
@@ -240,9 +310,29 @@ impl Mg90 {
             vmotor_a_trough: va,
             vmotor_b: vb,
             vmotor_b_trough: vb,
-            vref_raw: 1489,
             vbus_raw: vbus_raw(m.vbus as u16),
-            ntc_raw: 2048,
+            ntc_raw: NTC_RAW,
+        }
+    }
+
+    /// The current the shunt reads in `cmd`'s drive window beyond the
+    /// winding's, along the drive (`along` is the drive's sign in the
+    /// winding's frame): `window_g` times the volts the window leaves
+    /// across the inductance, the rail less the winding's resistive drop,
+    /// back-EMF and contact along the drive. Settled, that is `(1 - D)`
+    /// times the rail; a start from rest reads the whole rail. 0 with no
+    /// drive window.
+    fn window(&self, cmd: Option<MotorCmd>, along: f64) -> f64 {
+        match cmd {
+            Some(MotorCmd::Drive { ticks, .. }) if ticks != 0 => {
+                let m = self.motor;
+                let x = self
+                    .contact
+                    .filter(|_| self.omega != 0.0)
+                    .map_or(0.0, |c| c.at(self.i).0);
+                self.window_g * (m.vbus - along * (m.r * self.i + m.ke * self.omega + x))
+            }
+            _ => 0.0,
         }
     }
 
@@ -257,12 +347,11 @@ impl Mg90 {
         }
     }
 
-    /// What the rail supplies: the winding current over the on fraction.
-    pub fn supply(&self, cmd: Option<MotorCmd>) -> f64 {
-        match cmd {
-            Some(MotorCmd::Drive { ticks, .. }) => (self.i * ticks as f64 / ARR as f64).abs(),
-            _ => 0.0,
-        }
+    /// What the rail supplied over the last period stepped: the winding
+    /// current over the on fraction.
+    pub fn supply(&self) -> f64 {
+        self.drive
+            .map_or(0.0, |v| (self.i * v / self.motor.vbus).abs())
     }
 }
 
@@ -284,6 +373,7 @@ pub fn rig(lut: &[i16; POINTS], cfg: impl FnOnce(&mut ControlTable)) -> Shared {
         c.loop_velocity.j_ff_q88 = 831;
         c.loop_position.p_kp_q88 = 40212;
         c.loop_position.pos_deadband_counts = 12;
+        c.loop_position.speed_ceiling_cps = 1500;
         c.loop_position.velocity_limit_cps = 1500;
         c.loop_position.accel_limit_q88 = 15 << 8;
         c.limits.current_limit_counts = 280;
@@ -309,47 +399,71 @@ pub fn rig(lut: &[i16; POINTS], cfg: impl FnOnce(&mut ControlTable)) -> Shared {
         cal.motor.b_i_q313 = q(B * DECIM_MED as f64, 13);
         cal.motor.fric_fc_counts = q(FC, 0);
         cal.motor.fric_fv_q016 = q(FV, 16);
-        cal.winding.r0_q12 = q(R, 12);
     });
     sh.table.with_mut(cfg);
     lut_live(&sh, lut);
     sh
 }
 
+/// The winding resistance a set's fields hold at the plant's board,
+/// vcounts per count: `r_q12`, the winding at 25.00 C, along copper's
+/// slope to the temperature the set's NTC curve reads at [`NTC_RAW`], as
+/// the kernel reads it; `r_q12` itself with no curve.
+pub fn stored_r(t: &ControlTable) -> f64 {
+    let th = &t.calib.thermal;
+    let curve = NtcCfg {
+        raw_ref: th.ntc_raw_ref,
+        t_ref_cc: th.ntc_t_ref_cc,
+        k1_q88: th.ntc_k1_q88,
+        k2_q24: th.ntc_k2_q24,
+    };
+    let d = ntc_cc(NTC_RAW, &curve).map_or(0, |t| t as i32 - R_REF_CC);
+    let alpha = ALPHA_Q26 as f64 / (1u64 << 26) as f64;
+    t.calib.motor.r_q12 as f64 / 4096.0 * (1.0 + alpha * d as f64)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use osc_servo_core::DecayMode;
 
     fn drive(ticks: u16) -> Option<MotorCmd> {
         Some(MotorCmd::Drive {
             ticks,
             reverse: false,
-            decay: DecayMode::Slow,
         })
     }
 
     /// The rig's motor model is the plant's: a held rotor's current pins R,
-    /// the steady current and speed at two widths pin Ke and the friction,
-    /// one MEDIUM tick's rise from rest pins B. Over every width from the
+    /// the steady current and speed at two widths pin Ke and the friction
+    /// past the brush contact's drop, one MEDIUM tick's rise from rest pins
+    /// B. Over every width from the
     /// board's shunt floor past the last settle band, the held current the
-    /// shunt reads, scaled by the kernel's band, is the winding's to the
-    /// sample's rounding.
+    /// shunt reads, scaled by the kernel's band, is the winding's and the
+    /// plant's window term to the sample's rounding.
     #[test]
     fn the_rigs_motor_model_is_the_plants() {
-        motor_model_is_the_plants(&rig(&[0; POINTS], |_| {}), || {
-            Mg90::new(2048.0, [0; POINTS], 1)
-        });
+        motor_model_is_the_plants(
+            &rig(&[0; POINTS], |_| {}),
+            || Mg90::new(2048.0, [0; POINTS], 1),
+            None,
+        );
     }
 
     /// The pin above for the motor model `sh` stores against the plants
-    /// `plant` builds at rest.
-    pub(crate) fn motor_model_is_the_plants(sh: &Shared, plant: impl Fn() -> Mg90) {
-        let m = sh.table.with(|t| t.calib.motor);
-        let r = m.r_q12 as f64 / 4096.0;
+    /// `plant` builds at rest; the drag `(Coulomb, viscous)` where the
+    /// plant's is not the stored friction line.
+    pub(crate) fn motor_model_is_the_plants(
+        sh: &Shared,
+        plant: impl Fn() -> Mg90,
+        drag: Option<(f64, f64)>,
+    ) {
+        let (m, r) = sh.table.with(|t| (t.calib.motor, stored_r(t)));
         let ke = m.ke_vpc_q as f64 / 4096.0;
         let recip = m.recip_ke_q as f64 / 1024.0;
-        let fric = |omega: f64| m.fric_fc_counts as f64 + m.fric_fv_q016 as f64 * omega / 65536.0;
+        let (fc, fv) = drag.unwrap_or((m.fric_fc_counts as f64, m.fric_fv_q016 as f64 / 65536.0));
+        let fric = |omega: f64| fc + fv * omega;
+        // the winding's current, the shunt's sample and the window term the
+        // sample carries on top
         let held = |ticks: u16| {
             let mut p = plant();
             p.locked = true;
@@ -357,11 +471,12 @@ pub(crate) mod tests {
             for _ in 0..200 {
                 f = p.step(drive(ticks));
             }
-            (p.i, f.current as f64 - BIAS as f64)
+            let w = p.window(drive(ticks), 1.0);
+            (p.i, f.current as f64 - BIAS as f64, w)
         };
         for ticks in [300u16, 600] {
             let v = ticks as f64 / ARR as f64 * plant().motor.vbus;
-            let (i, _) = held(ticks);
+            let (i, _, _) = held(ticks);
             assert!(
                 (i - v / r).abs() <= 1.0,
                 "{ticks} ticks: held {i:.1} counts, the model {:.1}",
@@ -379,7 +494,8 @@ pub(crate) mod tests {
                 p.i,
                 p.omega
             );
-            let e = v - r * p.i;
+            let contact = p.contact.map_or(0.0, |c| c.at(p.i).0);
+            let e = v - r * p.i - contact;
             assert!(
                 (ke * p.omega - e).abs() <= 1.0,
                 "{ticks} ticks: {e:.1} vcounts of back-EMF at {:.0} c/s",
@@ -393,27 +509,31 @@ pub(crate) mod tests {
             );
 
             let mut p = plant();
+            // the write's first period runs half on the one before: the
+            // MEDIUM tick is read from the period after it
+            p.step(drive(ticks));
+            let start = p.omega;
             let mut model = 0.0;
             for _ in 0..DECIM_MED {
                 let omega = p.omega;
                 p.step(drive(ticks));
                 model += m.b_i_q313 as f64 / 8192.0 * (p.i - fric(omega)) / DECIM_MED as f64;
             }
+            let rise = p.omega - start;
             assert!(
-                (model - p.omega).abs() <= p.omega / 16.0,
-                "{ticks} ticks: one MEDIUM tick from rest rose {:.1} c/s, the model {model:.1}",
-                p.omega
+                (model - rise).abs() <= rise / 16.0,
+                "{ticks} ticks: one MEDIUM tick from rest rose {rise:.1} c/s, the model {model:.1}"
             );
         }
 
         let floor = sh.table.with(|t| t.calib.sense.i_window_min_ticks);
         let past = DEV_V006_I_SETTLE_GAIN.start_ticks + 8 * DEV_V006_I_SETTLE_GAIN.q15.len() as u16;
         for ticks in floor..=past {
-            let (i, sample) = held(ticks);
+            let (i, sample, w) = held(ticks);
             let gain = TIMING.i_settle_gain.q15_at(ticks as u32) as f64 / 32768.0;
             assert!(
-                (sample * gain - i).abs() <= 0.5 * gain,
-                "{ticks} ticks: the shunt reads {sample}, x{gain:.4} of {i:.2} counts"
+                (sample * gain - (i + w)).abs() <= 0.5 * gain,
+                "{ticks} ticks: the shunt reads {sample}, x{gain:.4} of {i:.2} counts and {w:.2} of window"
             );
         }
     }

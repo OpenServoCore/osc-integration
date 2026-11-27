@@ -3,17 +3,16 @@
 //! plant rig on the osc-dev-v006 sense chain (60 mohm, G 14.884).
 
 use osc_integration::plant::{BIAS, FakeIo, RlPlant, TIMING, duty_of, kernel};
-use osc_integration::sim::{DEV_V006_SENSE as SENSE, DEV_V006_SENSE_EXT as SENSE_EXT};
-use osc_servo_core::regions::config::{
-    DEFAULT_RAIL_SOURCE_MOHM, DEFAULT_V_UNDERVOLT_MV, STALL_TAU_TRIP_OFF, rail_fold_q8,
-    vmotor_counts,
+use osc_integration::sim::{
+    DEV_V006_DEFAULTS as DEFAULTS, DEV_V006_PROTECTION as PROTECTION, DEV_V006_SENSE as SENSE,
+    DEV_V006_SENSE_EXT as SENSE_EXT,
 };
-use osc_servo_core::{
-    BaudRate, ConfigDefaults, CurrentDefaults, ImageState, Kernel, Mode, RegionStorage, Shared,
-};
+use osc_servo_core::kernel::phases::loops::faults::{CODE_DATA, CODE_NONE};
+use osc_servo_core::regions::config::{STALL_TAU_TRIP_OFF, current_counts};
+use osc_servo_core::{BaudRate, ImageState, Kernel, Mode, ProtectionSeed, RegionStorage, Shared};
 
-/// 500 mA on this chain.
-const CLASS_LIM: i32 = 554;
+/// `limit_flags` bit 5: the cap or the speed ceiling is unset.
+const FLAG_UNSET: u8 = 1 << 5;
 const GOAL_64: i16 = 20971;
 const MID: u16 = 2050;
 
@@ -21,30 +20,8 @@ const MID: u16 = 2050;
 /// the measured shunt bias, the virgin data state.
 fn virgin() -> Shared {
     let sh = Shared::new();
-    sh.table.seed_config_defaults(
-        &ConfigDefaults {
-            pos_min_phys_counts: 0,
-            pos_max_phys_counts: 4095,
-            id: 1,
-            baud: BaudRate::B1000000,
-            response_deadline_us: 500,
-        },
-        &CurrentDefaults::from_sense(SENSE.shunt_r_mohm, SENSE.gain_milli, SENSE.vdd_mv),
-        vmotor_counts(
-            DEFAULT_V_UNDERVOLT_MV,
-            SENSE.vmotor_div_top as u32,
-            SENSE.vmotor_div_bot as u32,
-            SENSE.vdd_mv,
-        ),
-        rail_fold_q8(
-            DEFAULT_RAIL_SOURCE_MOHM,
-            SENSE.shunt_r_mohm,
-            SENSE.gain_milli,
-            SENSE.vdd_mv,
-            SENSE.vmotor_div_top as u32,
-            SENSE.vmotor_div_bot as u32,
-        ),
-    );
+    sh.table
+        .seed_config_defaults(&DEFAULTS, &ProtectionSeed::from_sense(&PROTECTION, &SENSE));
     sh.table
         .seed_calib_sense(&SENSE, &SENSE_EXT, TIMING.pwm_arr);
     sh.table.seed_current_bias(BIAS);
@@ -77,6 +54,10 @@ fn faults(sh: &Shared) -> u8 {
     sh.table.with(|t| t.telemetry.common.fault_flags)
 }
 
+fn limit_flags(sh: &Shared) -> u8 {
+    sh.table.with(|t| t.telemetry.limits.limit_flags)
+}
+
 #[test]
 fn virgin_openloop_run_never_collision_trips() {
     let sh = virgin();
@@ -101,6 +82,53 @@ fn virgin_openloop_run_never_collision_trips() {
     }
 }
 
+/// Every CONFIG field the osc-dev-v006 boot seed writes: the board's
+/// protection values through its sense chain, and the core's own.
+#[test]
+fn the_dev_v006_boot_seed_is_pinned() {
+    let sh = virgin();
+    sh.table.with(|t| {
+        let c = &t.config;
+        let (phys, soft) = (&c.pos_phys, &c.pos_soft);
+        assert_eq!(
+            (phys.pos_min_phys_counts, phys.pos_max_phys_counts),
+            (0, 4095)
+        );
+        assert_eq!((soft.pos_min_soft_counts, soft.pos_max_soft_counts), (0, 0));
+        let common = &c.common;
+        assert_eq!(
+            (common.id, common.baud_rate_idx, common.response_deadline_us),
+            (1, BaudRate::B1000000.as_idx(), 1000)
+        );
+        assert_eq!(c.loop_current.duty_max_q15, 32767);
+        let p = &c.loop_position;
+        assert_eq!((p.accel_limit_q88, p.pos_deadband_counts), (3840, 12));
+        assert_eq!((p.speed_ceiling_cps, p.velocity_limit_cps), (0, 0));
+        let f = &c.fusion;
+        assert_eq!((f.l1_q016, f.l2_q88, f.l3_q88), (16384, 1024, 128));
+        let l = &c.limits;
+        assert_eq!(l.current_limit_counts, 0);
+        assert!(l.drive_polarity);
+        assert_eq!((l.stall_omega_max_cps, l.stall_time_ticks), (500, 10_000));
+        assert_eq!((l.i_cont_counts, l.stall_release_counts), (277, 100));
+        assert_eq!(l.stall_tau_trip_counts, u16::MAX);
+        assert_eq!((l.oc_trip_counts, l.oc_trip_ticks), (2439, 8));
+        assert_eq!(l.thermal_tau_s, 4);
+        let th = &c.thermal;
+        assert_eq!(
+            (th.cutoff_cc, th.v_undervolt_counts, th.thermal_tau2_s),
+            (9000, 720, 0)
+        );
+        let fc = &c.fault_cfg;
+        assert_eq!(
+            (fc.pos_error_counts, fc.pos_error_time_ticks),
+            (400, 10_000)
+        );
+        assert_eq!((fc.sensor_delta_max, fc.sensor_bad_count), (256, 4));
+        assert_eq!(fc.rail_fold_q8, 1430);
+    });
+}
+
 /// One thermal limit, 90.00 C on the winding estimate.
 #[test]
 fn virgin_servo_cuts_off_at_90_c() {
@@ -108,14 +136,19 @@ fn virgin_servo_cuts_off_at_90_c() {
     assert_eq!(sh.table.with(|t| t.config.thermal.cutoff_cc), 9000);
 }
 
+/// No cap is compiled in: a virgin servo's OpenLoop limiter runs under the
+/// board's overcurrent trip, so a locked rotor takes the goal's duty in
+/// full and draws what it drives, under the trip, with no fault inside
+/// `stall_time_ticks`; `limit_flags` says a limit is unset.
 #[test]
-fn virgin_servo_stalls_at_the_class_limit() {
+fn virgin_servo_stalls_under_the_board_trip() {
     for goal in [GOAL_64, -GOAL_64] {
         let sh = virgin();
-        assert_eq!(
-            sh.table.with(|t| t.config.limits.current_limit_counts),
-            CLASS_LIM as u16
-        );
+        let (cap, trip) = sh.table.with(|t| {
+            let l = &t.config.limits;
+            (l.current_limit_counts, l.oc_trip_counts as i32)
+        });
+        assert_eq!(cap, 0, "unset");
         let mut k = kernel();
         let mut p = RlPlant::new(MID);
         p.locked = true;
@@ -124,14 +157,69 @@ fn virgin_servo_stalls_at_the_class_limit() {
         // inside stall_time_ticks: the boot stall response is not under test
         let r = run(&mut k, &sh, &mut p, 8_000);
         let peak = r.iter().map(|&(_, i)| i.abs()).max().unwrap_or(0);
-        let held = &r[2_000..];
-        let mean =
-            (held.iter().map(|&(_, i)| i.abs() as i64).sum::<i64>() / held.len() as i64) as i32;
-        assert!(peak <= CLASS_LIM * 11 / 10, "goal {goal}: peak {peak}");
-        assert!(
-            (CLASS_LIM * 85 / 100..=CLASS_LIM).contains(&mean),
-            "goal {goal}: mean {mean}"
-        );
+        assert!(r.iter().any(|&(d, _)| d == goal), "goal {goal}: applied");
+        assert!(peak <= trip, "goal {goal}: peak {peak}");
+        let (i_lim, flags) = sh.table.with(|t| {
+            (
+                t.telemetry.estimates.i_lim_counts as i32,
+                t.telemetry.limits.limit_flags,
+            )
+        });
+        assert_eq!(i_lim, trip, "goal {goal}: the band is the trip");
+        assert_ne!(flags & FLAG_UNSET, 0, "goal {goal}");
         assert_eq!(faults(&sh), 0, "goal {goal}");
     }
+}
+
+/// The factory block as a host meets it: `limit_flags` names the unset
+/// limits with torque off, every closed mode is refused with the data
+/// fault, and the cap alone does not lift it. Once calibration has written
+/// both limits the flag clears and Current mode, which the virgin data
+/// state leaves open, is admitted; Velocity stays refused on the virgin
+/// data until a set is identified and saved.
+#[test]
+fn virgin_servo_admits_current_mode_once_both_limits_are_written() {
+    let sh = virgin();
+    let mut k = kernel();
+    let mut p = RlPlant::new(MID);
+    run(&mut k, &sh, &mut p, 400);
+    assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "torque off");
+    let enable = |k: &mut Kernel<FakeIo>, p: &mut RlPlant, mode: Mode| {
+        sh.table.with_mut(|t| {
+            t.control.lifecycle.mode = mode;
+            t.control.lifecycle.torque_enable = true;
+        });
+        run(k, &sh, p, 400);
+        let code = sh.table.with(|t| t.telemetry.mode.fault_code);
+        sh.table
+            .with_mut(|t| t.control.lifecycle.torque_enable = false);
+        run(k, &sh, p, 40);
+        code
+    };
+    for mode in [Mode::Current, Mode::Velocity, Mode::Position] {
+        assert_eq!(enable(&mut k, &mut p, mode), CODE_DATA, "{mode:?}");
+    }
+    let commit = |f: &dyn Fn(&mut osc_servo_core::ControlTable)| {
+        sh.config_commit_begin();
+        sh.table.with_mut(f);
+        sh.config_commit_end();
+    };
+    let cap = current_counts(500, SENSE.shunt_r_mohm, SENSE.gain_milli, SENSE.vdd_mv);
+    commit(&|t| t.config.limits.current_limit_counts = cap);
+    run(&mut k, &sh, &mut p, 40);
+    assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "the cap alone");
+    assert_eq!(
+        enable(&mut k, &mut p, Mode::Current),
+        CODE_DATA,
+        "the cap alone"
+    );
+    commit(&|t| t.config.loop_position.speed_ceiling_cps = 1500);
+    run(&mut k, &sh, &mut p, 40);
+    assert_eq!(limit_flags(&sh) & FLAG_UNSET, 0, "both written");
+    assert_eq!(enable(&mut k, &mut p, Mode::Current), CODE_NONE, "Current");
+    assert_eq!(
+        enable(&mut k, &mut p, Mode::Velocity),
+        CODE_DATA,
+        "Velocity"
+    );
 }
