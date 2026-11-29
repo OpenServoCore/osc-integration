@@ -18,7 +18,7 @@ use osc_servo_core::BaudRate;
 use osc_servo_core::budget::{self, Body, Events, Frame, PHASES, Regime};
 use osc_servo_core::kernel::{self, phase};
 use osc_servo_core::regions::control::addr::lifecycle::GOAL_VELOCITY;
-use osc_servo_core::regions::control::addr::tel::{CHUNK0_ADDR, TEL_COUNT};
+use osc_servo_core::regions::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
 use osc_servo_core::regions::telemetry::addr::{estimates, tick};
 use osc_servo_core::tel::{Chunk, Chunks};
 use rstest::rstest;
@@ -495,7 +495,7 @@ fn tel_burst_at(
     let rows = TEL_FRAMES * STREAM_SAMPLES_MAX as u16;
     let lane = KernelLane::at_budget(KernelLevel::AboveBus, motion);
     sim.set_kernel_lane(s, lane, start + 3 * rows as u64 * 50 + 10_000);
-    sim.host_send_at(start, &write_at(CHUNK0_ADDR, &c.to_le_bytes()));
+    sim.host_send_at(start, &write_at(TEL_CHUNK0_ADDR, &c.to_le_bytes()));
     sim.run_until(start + 2_000);
     sim.host_send_at(start + 2_000, &write_u16(TEL_COUNT, rows));
     let frames = sim
@@ -555,7 +555,7 @@ fn tel_rows_hold_one_ticks_values() {
         let lane = KernelLane::at_budget(KernelLevel::AboveBus, Motion::Moving);
         sim.set_kernel_lane(s, lane, start + 3 * rows as u64 * 50 + 10_000);
         sim.lose_tel_ticks(s, 40 + k as u32, 43 + k as u32);
-        sim.host_send_at(start, &write_at(CHUNK0_ADDR, &IDENT_RAIL.to_le_bytes()));
+        sim.host_send_at(start, &write_at(TEL_CHUNK0_ADDR, &IDENT_RAIL.to_le_bytes()));
         sim.run_until(start + 2_000);
         sim.host_send_at(start + 2_000, &write_u16(TEL_COUNT, rows));
         let frames: Vec<_> = sim
@@ -723,17 +723,18 @@ fn exchange_at(sim: &mut Sim, at_us: u64, frame: &[u8]) -> u64 {
 }
 
 /// The kernel's inputs in their writable runs: the span less the reserved
-/// bytes behind the limits block, inside the thermal block and behind the
-/// fault blocks.
+/// byte behind the sensor screen, CONFIG's tail and the pad behind the
+/// motor block.
 fn span_runs() -> [(u16, u16); 4] {
     use osc_servo_core::kernel::{SPAN_END, SPAN_START};
     use osc_servo_core::regions::CALIB_BASE_ADDR;
-    use osc_servo_core::regions::config::addr::{fault_cfg, limits, thermal};
+    use osc_servo_core::regions::calib::addr::{motor, thermal as calib_thermal};
+    use osc_servo_core::regions::config::addr::{fault_cfg, fusion, thermal};
     [
-        (SPAN_START, limits::THERMAL_TAU_S + 2),
-        (thermal::CUTOFF_CC, thermal::CUTOFF_CC + 2),
-        (thermal::THERMAL_TAU2_S, fault_cfg::SENSOR_BAD_COUNT + 1),
-        (CALIB_BASE_ADDR, SPAN_END),
+        (SPAN_START, fault_cfg::SENSOR_BAD_COUNT + 1),
+        (thermal::CUTOFF_CC, fusion::POT_FAST_COUNTS_PER_A + 2),
+        (CALIB_BASE_ADDR, motor::G_WINDOW_Q016 + 2),
+        (calib_thermal::TH_RISE_Q016, SPAN_END),
     ]
 }
 
@@ -766,7 +767,11 @@ fn config_burst(how: ConfigArm, k: u64) -> (Vec<WireFrame>, u16, KernelStats) {
     let rows = TEL_FRAMES * STREAM_SAMPLES_MAX as u16;
     let lane = KernelLane::at_budget(KernelLevel::AboveBus, Motion::Moving);
     sim.set_kernel_lane(s, lane, start + 3 * rows as u64 * 50 + 10_000);
-    let mut t = exchange_at(&mut sim, start, &write_at(CHUNK0_ADDR, &SIX.to_le_bytes()));
+    let mut t = exchange_at(
+        &mut sim,
+        start,
+        &write_at(TEL_CHUNK0_ADDR, &SIX.to_le_bytes()),
+    );
     for (lo, hi) in span_runs() {
         let mut payload = lo.to_le_bytes().to_vec();
         payload.extend(sim.servo_table(s, |tb| {
