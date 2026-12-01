@@ -1,20 +1,20 @@
-//! Persistence semantics (`docs/osc-native-protocol.md` sec 9.4/9.5) over the
+//! Persistence semantics (protocol sec 8.4/8.5) over the
 //! wire: MGMT SAVE/FACTORY against the RAM store, the config-dirty telemetry
 //! bit, and the boot overlay a rebuilt servo takes -- sharing one leaked
 //! store across two `Sim`s models a reboot with flash intact.
 
 use osc_integration::sim::{RamStore, Sim, Source, WireFrame, assert_valid, instruction, status};
-use osc_protocol::table::STATUS_FLAG_UNSAVED;
 use osc_protocol::wire::{Id, MgmtOp, Opcode, ResultCode};
+use osc_servo_abi::table::calib::addr::characterization::SHUNT_SETTLE_Q4;
+use osc_servo_abi::table::calib::addr::motor::R_Q12;
+use osc_servo_abi::table::calib::addr::thermal::TH_RISE_Q016;
+use osc_servo_abi::table::calib::addr::timing::TICK_HZ;
+use osc_servo_abi::table::config::addr::common::RESPONSE_DEADLINE_US;
+use osc_servo_abi::table::control::addr::lifecycle::TORQUE_ENABLE;
+use osc_servo_abi::table::telemetry::STATUS_FLAG_UNSAVED;
+use osc_servo_abi::table::telemetry::addr::common::STATUS_FLAGS;
+use osc_servo_abi::table::{CALIB_BASE_ADDR, CONFIG_BASE_ADDR, ControlTable};
 use osc_servo_core::persist::{CALIB_LEN, CONFIG_LEN, CalibImage, Image, Slot};
-use osc_servo_core::regions::calib::addr::characterization::SHUNT_SETTLE_Q4;
-use osc_servo_core::regions::calib::addr::motor::R_Q12;
-use osc_servo_core::regions::calib::addr::thermal::TH_RISE_Q016;
-use osc_servo_core::regions::calib::addr::timing::TICK_HZ;
-use osc_servo_core::regions::config::addr::common::RESPONSE_DEADLINE_US;
-use osc_servo_core::regions::control::addr::lifecycle::TORQUE_ENABLE;
-use osc_servo_core::regions::telemetry::addr::common::STATUS_FLAGS;
-use osc_servo_core::regions::{CALIB_BASE_ADDR, CONFIG_BASE_ADDR, ControlTable};
 use rstest::rstest;
 use rstest_reuse::apply;
 
@@ -274,7 +274,7 @@ fn save_seals_reserved_bytes_as_zero_and_keeps_the_fields(baud_idx: u8) {
     assert_eq!(read_byte(&mut sim, ID5, RESERVED), 0);
 }
 
-/// The sec 9.2 + 9.4 field story: ASSIGN takes a new id immediately, SAVE
+/// The protocol sec 8.2 + 8.4 field story: ASSIGN takes a new id immediately, SAVE
 /// persists it, and the servo still answers on it after a reboot (fresh
 /// `Sim`, same store) -- while a factory-wiped store boots board defaults.
 #[apply(matrix)]

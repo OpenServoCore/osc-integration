@@ -17,13 +17,14 @@
 //! let go. Friction alone stops the shaft inside the band only below
 //! `coast_stop_cps`.
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, B, FC, Mg90, Rng, SIGMA_RAW, TICK_HZ};
 use osc_integration::plant::FakeIo;
 use osc_servo_core::adc::{ADC_WIDE_SHIFT, ADC_WIDE_SLOTS};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::kernel::phases::loops::limits::flag;
 use osc_servo_core::pos_lut::{GRID, POINTS};
-use osc_servo_core::{ControlTable, Kernel, MotorCmd, RegionStorage, Shared, StallResponse};
+use osc_servo_core::{ControlTable, Kernel, MotorCmd, Shared, StallResponse};
 
 const DEADBAND: u16 = 12;
 const CENTER: i32 = 2050;
@@ -153,7 +154,7 @@ impl Session {
             goal: start,
         };
         s.run(400);
-        s.sh.table.with_mut(|t| {
+        s.sh.table.with_table_mut(|t| {
             t.control.lifecycle.goal_position = start;
             t.control.lifecycle.torque_enable = true;
         });
@@ -178,7 +179,7 @@ impl Session {
     /// set's limits: the trapezoid's d / v + v / a, the triangle's
     /// 2 x sqrt(d / a) where it never reaches the limit.
     fn profile_ticks(&self, goal: i32) -> u32 {
-        let (v, a) = self.sh.table.with(|t| {
+        let (v, a) = self.sh.table.with_table(|t| {
             let lp = &t.config.loop_position;
             let per_s = TICK_HZ / DECIM_MED as f64;
             (
@@ -207,7 +208,7 @@ impl Session {
         self.goal = goal;
         self.sh
             .table
-            .with_mut(|t| t.control.lifecycle.goal_position = goal);
+            .with_table_mut(|t| t.control.lifecycle.goal_position = goal);
         let mut h = Hold {
             entry_cps: f64::NAN,
             redrives: 0,
@@ -248,7 +249,7 @@ impl Session {
         }
         h.spread = hi - lo;
         h.err = self.p.sensed() - goal as f64;
-        h.faults = self.sh.table.with(|t| t.telemetry.common.fault_flags);
+        h.faults = self.sh.table.with_table(|t| t.telemetry.common.fault_flags);
         h
     }
 }
@@ -344,7 +345,7 @@ fn hold_never_trips_the_stall_detector() {
     s.hold(goal, HOLD_TICKS, false);
     for _ in 0..60_000 {
         s.tick();
-        let (flags, faults) = s.sh.table.with(|t| {
+        let (flags, faults) = s.sh.table.with_table(|t| {
             (
                 t.telemetry.state.limit_flags,
                 t.telemetry.common.fault_flags,

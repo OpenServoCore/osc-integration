@@ -24,11 +24,12 @@
 //! `cargo test -p osc-integration --test scorecard -- --nocapture` prints
 //! the table.
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d::{self, COUNTS_PER_DEG, CURRENT_COUNTS_PER_A};
 use osc_integration::plant::FakeIo;
 use osc_integration::sim::DEV_V006_SENSE;
-use osc_servo_core::{Kernel, RegionStorage};
+use osc_servo_core::Kernel;
 
 const TICKS_PER_MS: u32 = 20;
 const TICK_HZ: f64 = 20_000.0;
@@ -146,7 +147,7 @@ fn round(x: f64) -> i32 {
 /// The soft range's raw middle, on the identity table.
 fn center() -> i32 {
     let sh = mg90_d::rig(|_| {});
-    let (lo, hi) = sh.table.with(|t| {
+    let (lo, hi) = sh.table.with_table(|t| {
         let s = &t.config.pos_soft;
         (s.pos_min_soft_counts, s.pos_max_soft_counts)
     });
@@ -344,19 +345,20 @@ fn run(segs: Vec<Seg>, center: i32, seed: u64) -> Capture {
         tick += 1;
     }
     sh.table
-        .with_mut(|t| t.control.lifecycle.torque_enable = true);
+        .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
     let mut goal = center;
     let mut out = Vec::with_capacity(segs.len());
     for s in segs {
         if let Some(g) = s.goal {
             goal = g;
-            sh.table.with_mut(|t| t.control.lifecycle.goal_position = g);
+            sh.table
+                .with_table_mut(|t| t.control.lifecycle.goal_position = g);
         }
         let mut rows = Vec::with_capacity(s.rows as usize);
         for n in 0..s.ticks {
             step(&mut k, &mut p);
             if n < s.rows {
-                let tk = sh.table.with(|t| t.telemetry.tick);
+                let tk = sh.table.with_table(|t| t.telemetry.tick);
                 rows.push(Row {
                     t: tick as f64 / TICK_HZ,
                     pos: tk.pos as f64,
@@ -374,7 +376,7 @@ fn run(segs: Vec<Seg>, center: i32, seed: u64) -> Capture {
             pos_f,
         });
     }
-    let faults = sh.table.with(|t| t.telemetry.common.fault_flags);
+    let faults = sh.table.with_table(|t| t.telemetry.common.fault_flags);
     assert_eq!(faults, 0, "seed {seed}: the capture faulted");
     let mut idle: Vec<f64> = out
         .iter()

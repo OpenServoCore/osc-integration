@@ -1,5 +1,5 @@
 //! The six `osc_servo_drivers::traits::bus` providers over per-servo shared state
-//! (`docs/osc-native-protocol.md` sec 4, 10). Each provider is a thin view onto
+//! (transport sec 2). Each provider is a thin view onto
 //! `Rc`-shared cells the [`super::Sim`] also holds a handle to, so wire
 //! deliveries and the driver see one ring, one clock, one baud - and the bus
 //! and the kernel's TEL lane one wire and one CRC engine.
@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use osc_protocol::crc::osc_crc_continue;
+use osc_protocol::crc::update as osc_crc_continue;
 use osc_servo_core::BaudRate;
 use osc_servo_drivers::bus::snapshot::{Buf, gather};
 use osc_servo_drivers::traits::bus::{
@@ -17,7 +17,7 @@ use osc_servo_drivers::traits::bus::{
 
 use super::core::{Core, Event, Talker, break_ticks, byte_ticks};
 
-/// Ring length (sec 11): even and larger than the 258 B max frame, matching V006.
+/// Ring length: even and larger than the 258 B max frame, matching V006.
 pub const RING_LEN: usize = 512;
 
 // --- shared per-servo state -------------------------------------------------
@@ -81,7 +81,7 @@ pub struct DeadlineState {
     /// still matches -- stale (superseded) compares are dropped.
     generation: Cell<u64>,
     armed: Cell<Option<u32>>,
-    /// Piecewise-linear skewed clock (sec 9.3): `local = anchor_local +
+    /// Piecewise-linear skewed clock (protocol sec 8.3): `local = anchor_local +
     /// (sim - anchor_sim) * (1 + skew)`. Re-anchoring at a skew change keeps
     /// the local clock continuous -- real oscillators drift, they never step.
     skew_ppm: Cell<i32>,
@@ -145,11 +145,15 @@ impl BaudState {
         self.current.get()
     }
 
-    /// Applied-baud log -- a harness inspection hook for the rescue suite (sec 9.1
+    /// Applied-baud log -- a harness inspection hook for the rescue suite (protocol sec 8.1
     /// verifies the volatile switch to the 0.5 M rescue rate).
     #[allow(dead_code)]
     pub fn applied(&self) -> Vec<BaudRate> {
         self.applied.borrow().clone()
+    }
+
+    pub fn applied_len(&self) -> usize {
+        self.applied.borrow().len()
     }
 
     pub fn apply(&self, baud: BaudRate) {
@@ -229,7 +233,7 @@ impl Handles {
 #[derive(Default)]
 pub struct WireShared {
     /// End tick of the last-scheduled character: the next arm streams from
-    /// here so arms sit back-to-back on the wire (sec 4.2 tolerates the
+    /// here so arms sit back-to-back on the wire (protocol sec 6 tolerates the
     /// re-arm gap).
     end: Cell<u64>,
 }
@@ -368,7 +372,7 @@ impl Deadline for SimDeadline {
 /// ledger's ~0.36 us/B, rounded up.
 const CRC_ENGINE_TICKS_PER_BYTE: u64 = 18;
 
-/// Software osc-CRC accumulator (sec 3.2). The bus's handle reads the result
+/// Software osc-CRC accumulator (protocol sec 3.2). The bus's handle reads the result
 /// at once (F6 as instantaneous: the bus spins on it); the TEL lane's handle
 /// sees it once the engine would have chewed every fed byte, so a patch
 /// polled too soon waits a tick as on the chip. Both handles accumulate in
@@ -426,7 +430,7 @@ impl CrcEngine for SimCrc {
 
     /// Every arm lands at once, as `copy`'s; an unaligned beat, which the
     /// chip's channel would silently misplace, fails the run.
-    unsafe fn snapshot(&mut self, spans: &[&[u8]]) -> *mut u8 {
+    unsafe fn snapshot(&mut self, spans: &[*const [u8]]) -> *mut u8 {
         // SAFETY: the caller's total.
         unsafe {
             gather(&mut *self.snap, spans, |src, dst, beat, beats| {
@@ -531,7 +535,7 @@ impl TxWire for SimWire {
         let mut c = self.core.borrow_mut();
         // A late TC delivery (busy CPU) arms the next span after the
         // previous one drained: on silicon that is an inter-byte gap on
-        // the wire (legal: nothing times on idle, sec 4.2). Clamp so the
+        // the wire (legal: nothing times on idle). Clamp so the
         // DES clock never rewinds.
         let start = self.shared.end.get().max(c.now());
         for (k, &b) in span.iter().enumerate() {

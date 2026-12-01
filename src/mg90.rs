@@ -14,12 +14,13 @@
 //! drive window short of the amplifier's settle low by the board's band for
 //! that width, the bands the kernel scales it back up by.
 
+use crate::WholeTable;
+use osc_servo_abi::table::config::ms_ticks;
 use osc_servo_core::estimator::thermal::{ALPHA_Q26, NtcCfg, R_REF_CC, ntc_cc};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::pos_lut::{GRID, POINTS};
-use osc_servo_core::regions::config::ms_ticks;
 use osc_servo_core::{
-    ControlTable, Kernel, KernelTiming, MotorCmd, RegionStorage, SensorFrame, Shared, StallResponse,
+    ControlTable, Kernel, KernelTiming, MotorCmd, SensorFrame, Shared, StallResponse,
 };
 
 use crate::plant::{self, BIAS, FakeIo, FakeMotor, FakeSensors, lut_live, seed, vbus_raw};
@@ -365,7 +366,7 @@ pub fn rig(lut: &[i16; POINTS], cfg: impl FnOnce(&mut ControlTable)) -> Shared {
     let q = |x: f64, frac: u32| (x * (1u32 << frac) as f64).round() as u16;
     let sh = Shared::new();
     seed(&sh);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         let c = &mut t.config;
         c.loop_current.i_kp_q88 = 508;
         c.loop_current.i_ki_q412 = 2284;
@@ -402,7 +403,7 @@ pub fn rig(lut: &[i16; POINTS], cfg: impl FnOnce(&mut ControlTable)) -> Shared {
         cal.motor.fric_fc_counts = q(FC, 0);
         cal.motor.fric_fv_q016 = q(FV, 16);
     });
-    sh.table.with_mut(cfg);
+    sh.table.with_table_mut(cfg);
     lut_live(&sh, lut);
     sh
 }
@@ -459,7 +460,7 @@ pub(crate) mod tests {
         plant: impl Fn() -> Mg90,
         drag: Option<(f64, f64)>,
     ) {
-        let (m, r) = sh.table.with(|t| (t.calib.motor, stored_r(t)));
+        let (m, r) = sh.table.with_table(|t| (t.calib.motor, stored_r(t)));
         let ke = m.ke_vpc_q412 as f64 / 4096.0;
         let recip = m.recip_ke_q610 as f64 / 1024.0;
         let (fc, fv) = drag.unwrap_or((m.fric_fc_counts as f64, m.fric_fv_q016 as f64 / 65536.0));
@@ -528,7 +529,7 @@ pub(crate) mod tests {
             );
         }
 
-        let floor = sh.table.with(|t| t.calib.timing.i_window_min_ticks);
+        let floor = sh.table.with_table(|t| t.calib.timing.i_window_min_ticks);
         let past = DEV_V006_I_SETTLE_GAIN.start_ticks + 8 * DEV_V006_I_SETTLE_GAIN.q15.len() as u16;
         for ticks in floor..=past {
             let (i, sample, w) = held(ticks);

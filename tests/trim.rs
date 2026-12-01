@@ -1,4 +1,4 @@
-//! MGMT CAL break-pair ruler (`docs/osc-native-protocol.md` sec 9.3): the host
+//! MGMT CAL break-pair ruler (protocol sec 8.3): the host
 //! announces a break train, its crystal spaces the breaks, and each servo
 //! measures the announced gap with its own clock: the break detector's
 //! hardware stamps at both ends of every gap, so wake service lag never
@@ -7,8 +7,8 @@
 
 use osc_integration::sim::{HandlerCost, Sim, Source, instruction, status};
 use osc_protocol::wire::{Inst, Opcode, ResultCode};
+use osc_servo_abi::table::config::DEFAULT_RESPONSE_DEADLINE_US;
 use osc_servo_core::BaudRate;
-use osc_servo_core::regions::config::DEFAULT_RESPONSE_DEADLINE_US;
 
 mod support;
 
@@ -203,7 +203,7 @@ fn a_train_hands_the_latch_back_to_ring_positions() {
     }
 }
 
-/// CAL is broadcast-only (sec 9.3): a unicast CAL's ack would put our own break
+/// CAL is broadcast-only (protocol sec 8.3): a unicast CAL's ack would put our own break
 /// on the wire exactly where the train starts, so it decodes Unsupported and
 /// is answered as an instruction error.
 #[test_log::test]
@@ -363,7 +363,7 @@ fn cal(sim: &mut Sim, osc: &mut Oscillator, s: usize, t0: u64) -> u64 {
 /// Traffic never trims: thermal drift between CALs leaves the trim where
 /// the last CAL put it however much silent food the servo hears and however
 /// often the main loop polls, and only the host's next CAL follows it
-/// (sec 9.3).
+/// (protocol sec 8.3).
 #[test_log::test]
 fn traffic_never_trims_between_cals() {
     let mut sim = Sim::new(BaudRate::B1000000);

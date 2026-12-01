@@ -6,10 +6,11 @@
 use osc_host::engine::{Command, Outcome};
 use osc_integration::sim::{HOST_MARK_LAG_US, HostEvent, Sim, Source, assert_valid};
 use osc_protocol::build;
-use osc_protocol::wire::{BaudRate, Id, Inst, Opcode, ResultCode, UID_LEN};
-use osc_servo_core::regions::control::addr::lifecycle::GOAL_VELOCITY;
-use osc_servo_core::regions::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
-use osc_servo_core::regions::telemetry::addr::tick::I_TICK_COUNTS;
+use osc_protocol::wire::{Id, Inst, Opcode, ResultCode, UID_LEN};
+use osc_servo_abi::baud::BaudRate;
+use osc_servo_abi::table::control::addr::lifecycle::GOAL_VELOCITY;
+use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
+use osc_servo_abi::table::telemetry::addr::tick::I_TICK_COUNTS;
 use osc_servo_core::tel::Chunks;
 
 const ID5: u8 = 5;
@@ -23,7 +24,7 @@ fn ping(id: u8) -> Command<'static> {
 }
 
 fn status_result(inst: u8) -> Option<ResultCode> {
-    Inst(inst).result()
+    Inst::from_byte(inst).result()
 }
 
 #[test]
@@ -328,7 +329,7 @@ fn cal_train_is_wire_invisible_to_the_fleet() {
     assert_eq!(host_frames.len(), 6, "{frames:#?}");
     let bare = host_frames.iter().filter(|f| f.bytes == [0x00]).count();
     assert_eq!(bare, 5, "ruler marks record as empty break frames");
-    // sec 9.3: the train is invisible to the link counters.
+    // protocol sec 8.3: the train is invisible to the link counters.
     let d = sim.servo_diag(s);
     assert_eq!(d.crc_fail_count, 0);
     assert_eq!(d.framing_drop_count, 0);

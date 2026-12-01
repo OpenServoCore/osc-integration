@@ -6,15 +6,16 @@
 //! `i = (duty*vbus >> 15 - ke*omega) / R`. Units loose on purpose -
 //! deterministic qualitative behaviour, not fidelity.
 
+use crate::WholeTable;
 use crate::sim::DEV_V006_SENSE;
+use osc_servo_abi::table::config::ms_ticks;
 use osc_servo_core::estimator::bemf::{self, RECIP_ARR_SHIFT};
 use osc_servo_core::estimator::{pot_current, window};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::pos_lut::{self, POINTS};
-use osc_servo_core::regions::config::ms_ticks;
 use osc_servo_core::{
-    ControlIo, ControlTable, ImageState, Kernel, KernelTiming, Mode, Motor, MotorCmd,
-    RegionStorage, SensorFrame, Sensors, Shared, StallResponse, TelStream,
+    ControlIo, ControlTable, ImageState, Kernel, KernelTiming, Mode, Motor, MotorCmd, SensorFrame,
+    Sensors, Shared, StallResponse, TelStream,
 };
 
 /// Shunt zero-current offset the plant's current samples sit on.
@@ -127,7 +128,7 @@ pub fn last_cmd(k: &Kernel<FakeIo>) -> MotorCmd {
 /// open-loop duty braking. A fully loaded servo: both images loaded, Ke and
 /// the limits set, so the belt opens every mode.
 pub fn seed(shared: &Shared) {
-    shared.table.with_mut(|t| {
+    shared.table.with_table_mut(|t| {
         let c = &mut t.config;
         c.pos_soft.pos_min_soft_counts = 0;
         c.pos_soft.pos_max_soft_counts = 4095;
@@ -188,7 +189,7 @@ pub fn lut_live(shared: &Shared, points: &[i16; POINTS]) {
     shared.with_pos_lut_mut(|k| *k = *points);
     shared
         .table
-        .with_mut(|t| t.control.pos_lut.pos_lut_state = pos_lut::state::LIVE);
+        .with_table_mut(|t| t.control.pos_lut.pos_lut_state = pos_lut::state::LIVE);
 }
 
 /// Rail-tap counts that scale to exactly `vmotor` terminal counts.
@@ -443,7 +444,7 @@ mod tests {
     fn the_seeds_motion_model_is_the_plants() {
         let sh = Shared::new();
         seed(&sh);
-        let m = sh.table.with(|t| t.calib.motor);
+        let m = sh.table.with_table(|t| t.calib.motor);
         let fric =
             |omega: i32| m.fric_fc_counts as f64 + m.fric_fv_q016 as f64 * omega as f64 / 65536.0;
         let current = |f: SensorFrame| f.current as i32 - BIAS as i32;
@@ -490,8 +491,8 @@ mod tests {
         const MID: u16 = 2050;
         let sh = Shared::new();
         seed(&sh);
-        sh.table.with_mut(rl_motor);
-        let m = sh.table.with(|t| t.calib.motor);
+        sh.table.with_table_mut(rl_motor);
+        let m = sh.table.with_table(|t| t.calib.motor);
         let r = m.r_q12 as f64 / 4096.0;
         let ke = m.ke_vpc_q412 as f64 / 4096.0;
         let recip = m.recip_ke_q610 as f64 / 1024.0;

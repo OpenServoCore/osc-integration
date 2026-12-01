@@ -6,10 +6,11 @@
 //! speed is the pot observer's (`estimator::omega_blend`), so the shaft
 //! cruises where it does with the plant's own resistance stored.
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
+use osc_servo_core::Mode;
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::pos_lut::POINTS;
-use osc_servo_core::{Mode, RegionStorage};
 
 /// The plant's own resistance as the rig stores it.
 const R_Q12: u16 = 7270;
@@ -65,7 +66,7 @@ fn cruise(asked: i32, r_q12: u16, seed: u64) -> Cruise {
         tick(&mut p);
     }
     sh.table
-        .with_mut(|t| t.control.lifecycle.torque_enable = true);
+        .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
     for _ in 0..SETTLE_TICKS {
         tick(&mut p);
     }
@@ -78,7 +79,7 @@ fn cruise(asked: i32, r_q12: u16, seed: u64) -> Cruise {
             continue;
         }
         periods += 1;
-        sh.table.with(|t| {
+        sh.table.with_table(|t| {
             if t.telemetry.estimates.omega_hat_src != 0 {
                 fed += 1;
                 boxcar += t.telemetry.estimates.omega_bemf_cps as f64;
@@ -89,7 +90,7 @@ fn cruise(asked: i32, r_q12: u16, seed: u64) -> Cruise {
         rotor: rotor / CRUISE_TICKS as f64,
         boxcar: boxcar / fed.max(1) as f64,
         fed: fed as f64 / periods as f64,
-        faults: sh.table.with(|t| t.telemetry.common.fault_flags),
+        faults: sh.table.with_table(|t| t.telemetry.common.fault_flags),
     }
 }
 

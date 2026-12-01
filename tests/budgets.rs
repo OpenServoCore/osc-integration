@@ -9,6 +9,9 @@ use osc_integration::sim::{
     instruction, status,
 };
 use osc_protocol::wire::{Opcode, ResultCode};
+use osc_servo_abi::table::control::addr::lifecycle::GOAL_POSITION;
+use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
+use osc_servo_abi::table::telemetry::addr::tick::DUTY_TICKS;
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::probe::BusProbe;
 use osc_servo_core::budget::{
@@ -17,9 +20,6 @@ use osc_servo_core::budget::{
     TICK_PERIOD, WINDOW_LOAD, WINDOW_LOAD_TEL, WINDOW_TICKS,
 };
 use osc_servo_core::kernel::{self, DECIM_SLOW, TICK_HZ, phase};
-use osc_servo_core::regions::control::addr::lifecycle::GOAL_POSITION;
-use osc_servo_core::regions::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
-use osc_servo_core::regions::telemetry::addr::tick::DUTY_TICKS;
 use osc_servo_core::tel::Chunks;
 
 const ID: u8 = 1;

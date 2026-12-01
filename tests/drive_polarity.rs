@@ -2,23 +2,24 @@
 //! a hold, on the bench MG90 plant with its saved set, the mg90-a position
 //! table and the soft limits of its 2S pilot envelope. The kernel does not
 //! read the wiring at run time: `drive_polarity` is a calibration fact the
-//! identification writes (protocol sec 5.7). A wrong one inverts every
+//! identification writes. A wrong one inverts every
 //! closed loop and the soft-limit walls with it, and what ends the run is
 //! what ends any losing drive, the position error timer and the press. A
 //! load the limit cannot hold is the press's case too.
 
 mod support;
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::plant::FakeIo;
+use osc_servo_abi::table::config::addr::limits::DRIVE_POLARITY;
 use osc_servo_core::kernel::phases::loops::faults::{
     BIT_OVER_CURRENT, CODE_CONFIG, CODE_NONE, CODE_POSITION_ERROR, CODE_STALL,
 };
 use osc_servo_core::kernel::phases::loops::limits::flag;
 use osc_servo_core::kernel::{DECIM_MED, TICK_HZ as KERNEL_HZ};
-use osc_servo_core::regions::config::addr::limits::DRIVE_POLARITY;
 use osc_servo_core::{
-    ControlLifecycle, ControlTable, Kernel, Mode, MotorCmd, RegionStorage, Shared, StallResponse,
+    ControlLifecycle, ControlTable, Kernel, Mode, MotorCmd, Shared, StallResponse,
 };
 
 const MID: f64 = 2050.0;
@@ -96,7 +97,9 @@ impl Servo {
     }
 
     fn control(&self, f: impl FnOnce(&mut ControlLifecycle)) {
-        self.sh.table.with_mut(|t| f(&mut t.control.lifecycle));
+        self.sh
+            .table
+            .with_table_mut(|t| f(&mut t.control.lifecycle));
     }
 
     /// The pot as the kernel reads it, linearized counts.
@@ -105,22 +108,22 @@ impl Servo {
     }
 
     fn code(&self) -> u8 {
-        self.sh.table.with(|t| t.telemetry.state.fault_code)
+        self.sh.table.with_table(|t| t.telemetry.state.fault_code)
     }
 
     fn limit_flags(&self) -> u8 {
-        self.sh.table.with(|t| t.telemetry.state.limit_flags)
+        self.sh.table.with_table(|t| t.telemetry.state.limit_flags)
     }
 
     fn fault_flags(&self) -> u8 {
-        self.sh.table.with(|t| t.telemetry.common.fault_flags)
+        self.sh.table.with_table(|t| t.telemetry.common.fault_flags)
     }
 
     /// The observer's position, linearized counts.
     fn theta_hat(&self) -> f64 {
         self.sh
             .table
-            .with(|t| t.telemetry.estimates.theta_hat_q16 as f64 / 65536.0)
+            .with_table(|t| t.telemetry.estimates.theta_hat_q16 as f64 / 65536.0)
     }
 
     /// Ticks until `done`, at most `ticks`.
@@ -136,7 +139,7 @@ impl Servo {
         self.sh.config_commit_begin();
         self.sh
             .table
-            .with_mut(|t| t.config.limits.drive_polarity = polarity);
+            .with_table_mut(|t| t.config.limits.drive_polarity = polarity);
         self.sh.config_commit_end();
         self.sh.data_state_after_commit(DRIVE_POLARITY, 1);
     }
@@ -212,7 +215,7 @@ fn a_reversed_motor_runs_to_its_stop_and_a_timer_latches() {
                     t.control.lifecycle.goal_position = MID as i32 + STEP * dir;
                     t.control.lifecycle.goal_velocity = 4000 * dir;
                 });
-                let (limit, oc_trip, stall_ticks) = s.sh.table.with(|t| {
+                let (limit, oc_trip, stall_ticks) = s.sh.table.with_table(|t| {
                     let l = &t.config.limits;
                     (
                         l.current_limit_counts as f64,
@@ -220,14 +223,14 @@ fn a_reversed_motor_runs_to_its_stop_and_a_timer_latches() {
                         l.stall_time_ticks,
                     )
                 });
-                let (v, a) = s.sh.table.with(|t| {
+                let (v, a) = s.sh.table.with_table(|t| {
                     let lp = &t.config.loop_position;
                     (
                         lp.velocity_limit_cps as f64,
                         lp.accel_limit_q88 as f64 / 256.0 * MED_HZ,
                     )
                 });
-                let (error_counts, error_ticks) = s.sh.table.with(|t| {
+                let (error_counts, error_ticks) = s.sh.table.with_table(|t| {
                     let f = &t.config.fault_cfg;
                     (f.pos_error_counts as f64, f.pos_error_time_ticks)
                 });
@@ -315,7 +318,9 @@ fn a_reversed_motor_under_yield_holds_its_stop_once_folded() {
                     t.config.fault_cfg.pos_error_time_ticks = error_ms * MS;
                     t.control.lifecycle.goal_position = MID as i32 + 200 * dir;
                 });
-                let yield_current = s.sh.table.with(|t| t.config.limits.yield_current_counts);
+                let yield_current =
+                    s.sh.table
+                        .with_table(|t| t.config.limits.yield_current_counts);
                 s.p.swapped = true;
                 s.stops = true;
                 s.control(|c| c.torque_enable = true);
@@ -328,7 +333,9 @@ fn a_reversed_motor_under_yield_holds_its_stop_once_folded() {
                 assert!((s.p.out - stop).abs() <= 2.0, "{case}: at {:.1}", s.p.out);
                 if code == CODE_NONE {
                     assert!(s.limit_flags() & flag::YIELD != 0, "{case}: no fold");
-                    let i_lim = s.sh.table.with(|t| t.telemetry.estimates.i_lim_counts);
+                    let i_lim =
+                        s.sh.table
+                            .with_table(|t| t.telemetry.estimates.i_lim_counts);
                     assert_eq!(i_lim, yield_current, "{case}");
                     assert!(
                         matches!(s.k.io.motor.last, Some(MotorCmd::Drive { .. })),
@@ -480,7 +487,9 @@ fn a_hand_tuned_nonzero_set_runs_as_written() {
             bench_limits(t);
             t.control.lifecycle.goal_position = MID as i32 + STEP * dir;
         });
-        let oc_trip = s.sh.table.with(|t| t.config.limits.oc_trip_counts as f64);
+        let oc_trip =
+            s.sh.table
+                .with_table(|t| t.config.limits.oc_trip_counts as f64);
         let stop = if dir > 0 { STOPS.0 } else { STOPS.1 };
         s.write_polarity(false);
         s.stops = true;

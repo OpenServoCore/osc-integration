@@ -7,26 +7,28 @@
 //! (bringup captures/mg90/pos-lut-mg90-a-grid.json), pinned to the Python
 //! reference by CRC.
 
+use osc_integration::WholeTable;
 use osc_integration::plant::{Plant, kernel, last_cmd, lut_live, seed};
 use osc_integration::sim::{
     ImageKind, RamStore, Sim, Source, Tear, WireFrame, assert_valid, instruction, status,
 };
-use osc_protocol::crc::osc_crc_continue;
-use osc_protocol::table::{
-    STATUS_FLAG_CALIB_DEFAULTS, STATUS_FLAG_CONFIG_DEFAULTS, STATUS_FLAG_UNSAVED, STATUS_FLAGS,
-};
+use osc_protocol::crc::update as osc_crc_continue;
 use osc_protocol::wire::{MgmtOp, Opcode, ResultCode};
+use osc_servo_abi::table::CALIB_BASE_ADDR;
+use osc_servo_abi::table::calib::addr::motor::{KE_VPC_Q412, RECIP_KE_Q610};
+use osc_servo_abi::table::calib::addr::pot::{RAW_MAX, RAW_MIN};
+use osc_servo_abi::table::control::addr::lifecycle::TORQUE_ENABLE;
+use osc_servo_abi::table::control::addr::pos_lut::{
+    POS_LUT_CMD, POS_LUT_PAGE, POS_LUT_POINTS, POS_LUT_STATE,
+};
+use osc_servo_abi::table::{
+    addr::telemetry::common::STATUS_FLAGS,
+    telemetry::{STATUS_FLAG_CALIB_DEFAULTS, STATUS_FLAG_CONFIG_DEFAULTS, STATUS_FLAG_UNSAVED},
+};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::persist::{CalibImage, Slot};
 use osc_servo_core::pos_lut::{INTERVALS, PAGE_POINTS, PAGES, POINTS, cmd, interp_q4, state};
-use osc_servo_core::regions::CALIB_BASE_ADDR;
-use osc_servo_core::regions::calib::addr::motor::{KE_VPC_Q412, RECIP_KE_Q610};
-use osc_servo_core::regions::calib::addr::pot::{RAW_MAX, RAW_MIN};
-use osc_servo_core::regions::control::addr::lifecycle::TORQUE_ENABLE;
-use osc_servo_core::regions::control::addr::pos_lut::{
-    POS_LUT_CMD, POS_LUT_PAGE, POS_LUT_POINTS, POS_LUT_STATE,
-};
-use osc_servo_core::{Mode, MotorCmd, RegionStorage, Shared};
+use osc_servo_core::{Mode, MotorCmd, Shared};
 use rstest::rstest;
 use rstest_reuse::apply;
 
@@ -518,7 +520,7 @@ fn endstop_blocks(lut: Option<&[i16; POINTS]>, pos: u16, soft: (i32, i32), duty:
     if let Some(k) = lut {
         lut_live(&sh, k);
     }
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.config.pos_soft.pos_min_soft_counts = soft.0;
         t.config.pos_soft.pos_max_soft_counts = soft.1;
         t.control.lifecycle.mode = Mode::OpenLoop;

@@ -8,7 +8,8 @@ license.workspace = true
 osc-servo-core     = { workspace = true, features = ["log"] }
 osc-servo-drivers  = { workspace = true, features = ["log"] }
 osc-host     = { workspace = true }
-osc-protocol = { workspace = true, features = ["software-crc"] }
+osc-protocol.workspace = true
+osc-servo-abi.workspace = true
 control-table.workspace = true
 tinyboot-protocol = "0.5.1"
 log = "0.4"

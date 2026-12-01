@@ -1,10 +1,12 @@
 //! A simulated servo: the real `ServoBus` + real `osc_servo_core` dispatch over the
 //! sim providers, boxed for a stable address (the TX zero-copy path holds raw
-//! pointers into the control table while streaming a read reply, sec 4.2).
+//! pointers into the control table while streaming a read reply, transport sec 4).
 
+use crate::WholeTable;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use osc_servo_core::SeedIdentity;
 use osc_servo_core::TelStream;
 use osc_servo_core::TelemetryTick;
 use osc_servo_core::data_state::DataJob;
@@ -14,7 +16,7 @@ use super::support::TelSample;
 use osc_servo_core::traits::{Dispatch, Dispatched, Reply, Request, RequestCtx};
 use osc_servo_core::{
     BaudRate, CalibSense, CalibSenseExt, ConfigDefaults, ControlTable, ProtectionDefaults,
-    ProtectionSeed, Reboot, RegionStorage, Session, Shared,
+    ProtectionSeed, Reboot, Session, Shared,
 };
 use osc_servo_drivers::bus::{LinkDiag, ServoBus};
 use osc_servo_drivers::tel::{TelChannel, TelLane};
@@ -48,7 +50,7 @@ pub struct BoardFile {
 
 /// `DEV_V006_RAIL_FLOOR_MV` through the terminal divider, as the image's
 /// `Precomputed` hands it the kernel.
-pub const DEV_V006_RAIL_FLOOR_COUNTS: u16 = osc_servo_core::regions::config::vmotor_counts(
+pub const DEV_V006_RAIL_FLOOR_COUNTS: u16 = osc_servo_abi::table::config::vmotor_counts(
     DEV_V006_RAIL_FLOOR_MV,
     DEV_V006_SENSE.vmotor_div_top_ohm as u32,
     DEV_V006_SENSE.vmotor_div_bot_ohm as u32,
@@ -188,9 +190,13 @@ impl SimServo {
         shared
             .table
             .seed_calib_sense(&seed.sense, &seed.sense_ext, TIMING.pwm_arr);
-        shared
-            .table
-            .seed_calib_board(&DEV_V006_BOARD, DEV_V006_NTC_SITE);
+        // SAFETY: the sim is single-threaded and holds no other borrow of
+        // the table here.
+        unsafe {
+            shared
+                .table
+                .seed_calib_board(&DEV_V006_BOARD, DEV_V006_NTC_SITE)
+        };
         // Default UID: the id repeated -- distinct per servo, predictable for
         // ENUM tests; override via `seed_uid` where prefix structure matters.
         // A reboot passes the live one back in: the UID is silicon (ESIG on
@@ -201,16 +207,16 @@ impl SimServo {
         // chip) - keeps descriptor-keyed clients testable against the sim.
         shared
             .table
-            .seed_identity(osc_protocol::models::MODEL_OSC_SERVO, 1);
+            .seed_identity(osc_servo_abi::models::MODEL_OSC_SERVO, 1);
         if let Some(v) = seed.firmware_version {
             shared
                 .table
-                .with_mut(|t| t.identity.common.firmware_version = v);
+                .with_table_mut(|t| t.identity.common.firmware_version = v);
         }
 
         // The table is the comms authority (registry `Drivers::install` does
         // the same read on the chip).
-        let (id, rate_idx, response_deadline_us) = shared.table.with(|t| {
+        let (id, rate_idx, response_deadline_us) = shared.table.with_table(|t| {
             (
                 t.config.common.id,
                 t.config.common.baud_rate_idx,
@@ -268,7 +274,7 @@ impl SimServo {
         (shared, bus, lane, tel)
     }
 
-    /// Honor a staged reboot in place (sec 9.4/9.5): the store decides what
+    /// Honor a staged reboot in place (protocol sec 8.4/8.5): the store decides what
     /// the table comes back with, so a wiped store boots board defaults.
     /// Only ever called with the TX drained (`take_reboot` withholds until
     /// then), so no reply is streaming out of the table being replaced.
@@ -296,7 +302,7 @@ impl SimServo {
         self.reboot();
     }
 
-    /// A bench SAVE without the wire (sec 9.4): the live CONFIG, PROFILE and
+    /// A bench SAVE without the wire (protocol sec 8.4): the live CONFIG, PROFILE and
     /// CALIB regions and the position table land in the store, so the next
     /// boot overlays them back and FACTORY wipes them.
     pub fn persist(&self) {
@@ -306,7 +312,7 @@ impl SimServo {
             .save_table(self.shared);
     }
 
-    /// sec 9.1: one chip main-loop line sample (thread-level, not a vector).
+    /// protocol sec 8.1: one chip main-loop line sample (thread-level, not a vector).
     pub fn sample_rescue(&mut self, low: bool) {
         self.bus.sample_rescue(low);
     }
@@ -362,7 +368,7 @@ impl SimServo {
         self.bus.diag()
     }
 
-    /// The chip main loop's trim poll (sec 9.3) -- tests model the loop by
+    /// The chip main loop's trim poll (protocol sec 8.3) -- tests model the loop by
     /// calling it between exchanges.
     pub fn poll_clock_trim(&mut self) -> Option<i8> {
         self.bus.poll_clock_trim()
@@ -389,7 +395,7 @@ impl SimServo {
     /// published, the row's chunks, then the lane, which a `hold` tick
     /// leaves be; a `hold_start` tick starts no burst.
     pub fn tel_tick(&mut self, s: &TelSample, tick: u32, hold: bool, hold_start: bool) {
-        self.shared.table.with_mut(|t| {
+        self.shared.table.with_table_mut(|t| {
             t.telemetry.tick = TelemetryTick {
                 sample_tick: tick,
                 ..s.tick
@@ -420,13 +426,13 @@ impl SimServo {
     }
 
     pub fn with_table<R>(&self, f: impl FnOnce(&ControlTable) -> R) -> R {
-        self.shared.table.with(f)
+        self.shared.table.with_table(f)
     }
 
     /// Chip-side table mutation (e.g. a fault ISR raising `fault_flags`) --
     /// state the wire cannot set on a read-only field.
     pub fn with_table_mut<R>(&self, f: impl FnOnce(&mut ControlTable) -> R) -> R {
-        self.shared.table.with_mut(f)
+        self.shared.table.with_table_mut(f)
     }
 
     pub fn with_pos_lut<R>(&self, f: impl FnOnce(&[i16; POINTS]) -> R) -> R {

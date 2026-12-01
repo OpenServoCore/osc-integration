@@ -1,7 +1,7 @@
 //! Discrete-event simulator for the osc-native bus. A single `Sim` owns the
 //! event queue, the shared half-duplex wire, and a set of boxed `SimServo`s
 //! (real `ServoBus` + real `osc_servo_core` dispatch over sim providers). The wire
-//! model is derived from the measured silicon facts (sec 12): break framing, one
+//! model is derived from the measured silicon facts: break framing, one
 //! FE per break, DMA-ringed bytes, drive discipline. Handler invocations
 //! route through a per-servo PFIC occupancy model (`cpu`): with nonzero
 //! [`HandlerCost`], events landing mid-body pend and coalesce as on silicon.
@@ -24,11 +24,11 @@ mod tests;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use osc_servo_abi::table::config::DEFAULT_RESPONSE_DEADLINE_US;
+use osc_servo_abi::table::telemetry::tick_flag;
 use osc_servo_core::budget::probe::BusProbe;
 use osc_servo_core::data_state::DataJob;
 use osc_servo_core::pos_lut::POINTS;
-use osc_servo_core::regions::config::DEFAULT_RESPONSE_DEADLINE_US;
-use osc_servo_core::regions::telemetry::tick_flag;
 use osc_servo_core::tel::STREAM_SAMPLES_MAX;
 use osc_servo_core::{BaudRate, ControlTable, Reboot, TelemetryTick};
 use osc_servo_drivers::bus::LinkDiag;
@@ -106,7 +106,7 @@ pub struct WireFrame {
     pub from: Source,
     /// The ring image: 0x00 break byte, then ID..CRC.
     pub bytes: Vec<u8>,
-    /// Another servo transmitted into this frame (sec 9.2 ENUM collision):
+    /// Another servo transmitted into this frame (protocol sec 8.2 ENUM collision):
     /// `bytes` interleaves both talkers' spans -- garbage, as on the wire.
     pub collided: bool,
 }
@@ -115,7 +115,7 @@ pub struct Sim {
     core: Rc<RefCell<Core>>,
     // Box is load-bearing: a `SimServo`'s address must be stable while the TX
     // engine streams a read reply zero-copy (raw pointers into its control
-    // table, sec 4.2). `Vec<SimServo>` would move elements on realloc.
+    // table, transport sec 4). `Vec<SimServo>` would move elements on realloc.
     #[allow(clippy::vec_box)]
     servos: Vec<Box<SimServo>>,
     handles: Vec<Handles>,
@@ -157,6 +157,8 @@ pub struct Sim {
     stamp_order: StampOrder,
     /// Service lag of every break wake, us (see [`Self::set_wake_lag_us`]).
     wake_lag_us: Option<Box<dyn FnMut() -> f64>>,
+    /// Per servo, the tick of every rescue declaration.
+    declared: Vec<Vec<u64>>,
 }
 
 /// One servo's TEL fast-tick pump: the sim's stand-in for the kernel's 50 us
@@ -242,6 +244,7 @@ impl Sim {
             alternate_after: false,
             stamp_order: StampOrder::LatchFirst,
             wake_lag_us: None,
+            declared: Vec::new(),
         }
     }
 
@@ -335,7 +338,7 @@ impl Sim {
 
     /// Let `us` of quiet sim time pass (link mode's pipe pause): schedules
     /// a no-op that far out and runs to it, so servo-side horizons that need
-    /// wire silence (starve resync, sec 3.4) actually elapse.
+    /// wire silence (starve resync, protocol sec 3.4) actually elapse.
     pub fn idle(&mut self, us: u64) {
         let mut c = self.core.borrow_mut();
         let t = c.now() + us * TICKS_PER_US;
@@ -381,7 +384,7 @@ impl Sim {
     }
 
     /// Add a servo with a persistence store: its boot overlay runs against
-    /// the store's slots (sec 9.4), so a saved image's comms block wins over
+    /// the store's slots, so a saved image's comms block wins over
     /// `id` -- sharing one leaked store across `Sim` instances models a
     /// reboot with flash intact.
     pub fn add_servo_with_store(&mut self, id: u8, store: &'static RamStore) -> usize {
@@ -409,6 +412,7 @@ impl Sim {
         self.handles.push(handles);
         self.boots.push(FakeBoot::default());
         self.cpus.push(Cpu::default());
+        self.declared.push(Vec::new());
         self.cross.push(CrossRx::new(self.rate));
         self.tels.push(TelPump {
             running: false,
@@ -549,7 +553,7 @@ impl Sim {
     }
 
     /// Persist servo `i`'s live CONFIG, PROFILE and CALIB regions into its
-    /// store, as MGMT SAVE would (sec 9.4) but without the wire: what a
+    /// store, as MGMT SAVE would (protocol sec 8.4) but without the wire: what a
     /// servo that left the bench calibrated carries in flash.
     pub fn persist_servo(&self, i: usize) {
         self.servos[i].persist();
@@ -559,7 +563,7 @@ impl Sim {
         self.servos[i].diag()
     }
 
-    /// The chip main loop's trim poll (sec 9.3), between exchanges.
+    /// The chip main loop's trim poll (protocol sec 8.3), between exchanges.
     pub fn poll_clock_trim(&mut self, i: usize) -> Option<i8> {
         self.servos[i].poll_clock_trim()
     }
@@ -611,7 +615,7 @@ impl Sim {
     }
 
     /// Servo `i` is a bootloader-only board: empty app, erased META, so it
-    /// waits in its bootloader at 0.5 M (protocol sec 9.6).
+    /// waits in its bootloader at 0.5 M.
     pub fn start_in_bootloader(&mut self, i: usize) {
         self.boots[i].wipe();
         self.enter_boot(i);
@@ -708,7 +712,7 @@ impl Sim {
         self.queue_host_frame(start, frame);
     }
 
-    /// A bare break at `at_us` -- the MGMT CAL train's ruler mark (sec 9.3):
+    /// A bare break at `at_us` -- the MGMT CAL train's ruler mark (protocol sec 8.3):
     /// one FE at every listener, no data bytes. Successive calls with exact
     /// `at_us` spacing model a host whose timer paces the train.
     pub fn host_send_break_at(&mut self, at_us: u64) {
@@ -741,7 +745,7 @@ impl Sim {
 
     /// Inject a spurious break wake at servo `i`: the break vector
     /// re-enters with NO new wire byte -- a coalesced or lagged service
-    /// (sec 3.4: breaks are not countable events; wakes carry no position and
+    /// (protocol sec 3.4: breaks are not countable events; wakes carry no position and
     /// no time, and any code deriving either from them kills live frames --
     /// bench-caught twice).
     pub fn inject_wake_refire_at(&mut self, at_us: u64, i: usize) {
@@ -755,7 +759,7 @@ impl Sim {
     /// `..split` stream normally, then the wire idles high for `stall_us`,
     /// then the rest streams. Models a soft-timed host's TXE-poll bubbles
     /// (bench-measured: 58-94-bit pauses INSIDE frames on failing
-    /// plain-burst cycles) -- a legal wire per sec 4.1 (nothing times on
+    /// plain-burst cycles) -- a legal wire (nothing times on
     /// idle), and the stress that parks the frontier at the starvation
     /// horizon.
     pub fn host_send_stalled(&mut self, frame: &[u8], split: usize, stall_us: u64) {
@@ -807,7 +811,7 @@ impl Sim {
     }
 
     /// One lone noise byte on the wire (line noise, F4): rings at every
-    /// servo, wakes nothing (sec 3.4 -- errors never interrupt).
+    /// servo, wakes nothing (protocol sec 3.4 -- errors never interrupt).
     pub fn inject_garble_at(&mut self, at_us: u64, b: u8) {
         let at = self.clamp_at(at_us);
         self.core
@@ -842,7 +846,7 @@ impl Sim {
         }
     }
 
-    /// Rescue pulse: line dominant for `us` (sec 9.1). Two modeled effects:
+    /// Rescue pulse: line dominant for `us` (protocol sec 8.1). Two modeled effects:
     /// each servo's main-loop sampler reads it low on the sample cadence
     /// (declaring once >= RESCUE_LOW_US of frozen-ring low has elapsed), and
     /// one ordinary break wake. Under [`BreakWake::AfterByte`] it latches at
@@ -862,7 +866,21 @@ impl Sim {
         }
     }
 
-    /// One main-loop line sample at every servo at `at_us` (sec 9.1).
+    /// Put every later pulse's sampler pump on the absolute grid
+    /// `phase_ticks + k * KERNEL_PERIOD` (protocol sec 8.1 sweeps: the pulse's start
+    /// against the chip's free-running kernel tick).
+    pub fn set_line_sample_phase(&mut self, phase_ticks: u64) {
+        self.core.borrow_mut().set_sample_phase(phase_ticks);
+    }
+
+    /// The ticks at which servo `i`'s sampler declared a rescue pulse, in
+    /// order. A pulse that outlasts one declaration by the window declares
+    /// again.
+    pub fn rescue_declarations(&self, i: usize) -> &[u64] {
+        &self.declared[i]
+    }
+
+    /// One main-loop line sample at every servo at `at_us` (protocol sec 8.1).
     pub fn sample_line_at(&mut self, at_us: u64) {
         let at = self.clamp_at(at_us);
         self.core
@@ -1318,7 +1336,7 @@ impl Sim {
                     h.events.push(HostEvent::Status {
                         slot,
                         id: id.as_byte(),
-                        inst: inst.0,
+                        inst: inst.as_byte(),
                         payload: bytes,
                     });
                 }
@@ -1477,7 +1495,7 @@ impl Sim {
 
     /// Break delivery: a matched receiver decodes the all-zeros character
     /// and wakes; a mismatched one hears the span through its cross-baud
-    /// machine (sec 3.4 length qualification falls out of the resample --
+    /// machine (protocol sec 3.4 length qualification falls out of the resample --
     /// faster receivers see a qualified break, slower ones sub-bar junk).
     fn deliver_break_to(&mut self, j: usize, baud: BaudRate, break_start: u64) {
         let rx = self.handles[j].baud.current();
@@ -1688,7 +1706,12 @@ impl Sim {
                 continue;
             }
             let low = self.core.borrow().line_low(j);
+            let applied = self.handles[j].baud.applied_len();
             self.servos[j].sample_rescue(low);
+            if self.handles[j].baud.applied_len() != applied {
+                let now = self.core.borrow().now();
+                self.declared[j].push(now);
+            }
         }
         let mut c = self.core.borrow_mut();
         if pump && c.held_now() {

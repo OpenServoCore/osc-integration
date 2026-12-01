@@ -12,18 +12,19 @@
 //! change, which moves the raw fold but no computed value:
 //! `KERNEL_TRACE_RECORD=1 cargo test -p osc-integration --test kernel_trace`
 
+use osc_integration::WholeTable;
 use std::collections::BTreeSet;
 
 use control_table::RegisterFile;
 use osc_integration::plant::{BIAS, Plant, duty_of, kernel, last_cmd, lut_live, seed};
-use osc_protocol::crc::osc_crc_continue;
+use osc_protocol::crc::update as osc_crc_continue;
+use osc_servo_abi::table::{TELEMETRY_BASE_ADDR, TELEMETRY_REGION_SIZE};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::kernel::phases::loops::faults::{
     BIT_OVER_CURRENT, CODE_NONE, CODE_OVER_CURRENT,
 };
 use osc_servo_core::pos_lut::{GRID_SHIFT, POINTS, interp_q4};
-use osc_servo_core::regions::{TELEMETRY_BASE_ADDR, TELEMETRY_REGION_SIZE};
-use osc_servo_core::{ControlTable, Mode, MotorCmd, RegionStorage, Shared};
+use osc_servo_core::{ControlTable, Mode, MotorCmd, Shared};
 
 mod support;
 
@@ -54,7 +55,7 @@ type Script = fn(u32, &Shared, &mut Plant);
 /// closed-loop modes and the open-loop sweep follow; a shorted winding
 /// latches over-current, the torque edge acks it.
 fn script(t: u32, sh: &Shared, plant: &mut Plant) {
-    let set = |f: fn(&mut ControlTable)| sh.table.with_mut(f);
+    let set = |f: fn(&mut ControlTable)| sh.table.with_table_mut(f);
     match t {
         2_000 => set(|t| {
             t.control.lifecycle.goal_position = START_POS as i32;
@@ -220,11 +221,13 @@ fn run(lut: Option<&[i16; POINTS]>, ticks: u32, script: Script) -> Vec<Row> {
         let code = cmd_code(cmd);
         crc = osc_crc_continue(crc, &[code]);
         crc = osc_crc_continue(crc, &duty.to_le_bytes());
-        let telemetry = RegisterFile::read(&sh.table, TELEMETRY_BASE_ADDR, TELEMETRY_REGION_SIZE)
+        let mut telemetry = [0u8; TELEMETRY_REGION_SIZE as usize];
+        sh.table
+            .read(TELEMETRY_BASE_ADDR, &mut telemetry)
             .expect("whole TELEMETRY region");
-        crc = osc_crc_continue(crc, telemetry);
+        crc = osc_crc_continue(crc, &telemetry);
         if t % DECIM_MED as u32 == 0 {
-            rows.push(sh.table.with(|t| Row::publish(crc, code, t)));
+            rows.push(sh.table.with_table(|t| Row::publish(crc, code, t)));
             crc = 0;
         }
     }
@@ -324,7 +327,7 @@ fn kernel_trace_without_lut_matches_golden() {
 /// overshoot below the plant's stiction, slower than the golden script's
 /// window).
 fn step_script(t: u32, sh: &Shared, _plant: &mut Plant) {
-    let set = |f: fn(&mut ControlTable)| sh.table.with_mut(f);
+    let set = |f: fn(&mut ControlTable)| sh.table.with_table_mut(f);
     match t {
         1_000 => set(|t| {
             t.control.lifecycle.goal_position = START_POS as i32;

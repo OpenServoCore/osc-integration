@@ -9,9 +9,9 @@
 //! a free shaft arrives on the edge of the hold's park test
 //! (`position::unloaded`).
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d::{self, COUNTS_PER_DEG};
-use osc_servo_core::RegionStorage;
 
 const TICKS_PER_MS: u32 = 20;
 /// The bench's hold block: a 45 degree move, the goal held 2 s.
@@ -39,7 +39,7 @@ fn median(v: &mut [f64]) -> f64 {
 /// 45 degree move out and back each way.
 fn moves(seed: u64) -> Vec<(i32, Move)> {
     let sh = mg90_d::rig(|_| {});
-    let (center, speed) = sh.table.with(|t| {
+    let (center, speed) = sh.table.with_table(|t| {
         let s = &t.config.pos_soft;
         (
             s.pos_min_soft_counts + (s.pos_max_soft_counts - s.pos_min_soft_counts) / 2,
@@ -47,7 +47,7 @@ fn moves(seed: u64) -> Vec<(i32, Move)> {
         )
     });
     sh.table
-        .with_mut(|t| t.control.lifecycle.goal_position = center);
+        .with_table_mut(|t| t.control.lifecycle.goal_position = center);
     let mut k = mg90::kernel();
     let mut p: Mg90 = mg90_d::plant(center as f64, seed);
     let mut step = |p: &mut Mg90| {
@@ -58,7 +58,7 @@ fn moves(seed: u64) -> Vec<(i32, Move)> {
         step(&mut p);
     }
     sh.table
-        .with_mut(|t| t.control.lifecycle.torque_enable = true);
+        .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
     for _ in 0..1500 * TICKS_PER_MS {
         step(&mut p);
     }
@@ -70,11 +70,11 @@ fn moves(seed: u64) -> Vec<(i32, Move)> {
             let way = (goal - from).signum() as f64;
             from = goal;
             sh.table
-                .with_mut(|t| t.control.lifecycle.goal_position = goal);
+                .with_table_mut(|t| t.control.lifecycle.goal_position = goal);
             let (mut cruise, mut stop) = (Vec::new(), None);
             for _ in 0..HOLD_MS * TICKS_PER_MS {
                 step(&mut p);
-                let tau = way * sh.table.with(|t| t.telemetry.estimates.tau_d_counts) as f64;
+                let tau = way * sh.table.with_table(|t| t.telemetry.estimates.tau_d_counts) as f64;
                 if p.omega * way >= CRUISE_SHARE * speed {
                     cruise.push(tau);
                 } else if !cruise.is_empty() && stop.is_none() && p.omega == 0.0 {
@@ -84,7 +84,7 @@ fn moves(seed: u64) -> Vec<(i32, Move)> {
             let m = Move {
                 cruise: median(&mut cruise),
                 stop: stop.expect("the rotor stops"),
-                faults: sh.table.with(|t| t.telemetry.common.fault_flags),
+                faults: sh.table.with_table(|t| t.telemetry.common.fault_flags),
             };
             (goal, m)
         })
@@ -100,7 +100,7 @@ fn moves(seed: u64) -> Vec<(i32, Move)> {
 fn a_free_shaft_reads_no_load_in_the_move_or_at_its_end() {
     let half = mg90_d::rig(|_| {})
         .table
-        .with(|t| t.calib.motor.fric_fc_counts) as f64
+        .with_table(|t| t.calib.motor.fric_fc_counts) as f64
         / 2.0;
     for seed in 1..=3u64 {
         for (goal, m) in moves(seed) {

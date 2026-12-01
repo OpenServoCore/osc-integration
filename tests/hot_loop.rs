@@ -1,4 +1,4 @@
-//! The production hot loop (sec 5.2/sec 6): the host bombards the bus with
+//! The production hot loop (protocol sec 4.2/sec 5): the host bombards the bus with
 //! back-to-back silent frames -- `[GWRITE(HOLD) x N, COMMIT, GREAD]` repeated
 //! forever -- and the servos must keep up with zero gap between frames: no
 //! drops, no CRC fails, staged state applied atomically at COMMIT, and the
@@ -11,10 +11,10 @@
 
 use osc_integration::sim::{Source, WireFrame, assert_valid, instruction, status};
 use osc_protocol::wire::{Inst, Opcode, ResultCode};
+use osc_servo_abi::table::config::DEFAULT_STALL_TIME_TICKS;
+use osc_servo_abi::table::config::addr::limits::STALL_TIME_TICKS;
+use osc_servo_abi::table::control::addr::lifecycle::GOAL_VELOCITY;
 use osc_servo_core::BaudRate;
-use osc_servo_core::regions::config::DEFAULT_STALL_TIME_TICKS;
-use osc_servo_core::regions::config::addr::limits::STALL_TIME_TICKS;
-use osc_servo_core::regions::control::addr::lifecycle::GOAL_VELOCITY;
 use rstest::rstest;
 use rstest_reuse::apply;
 
@@ -431,7 +431,7 @@ fn frame_us(rate: BaudRate, n: u64) -> u64 {
 /// bytes raise no IRQ). The reply then rode a ~2x640 us-late wake carrying a
 /// value one write behind. Sweep the stall length and position across every
 /// frame of the burst, capped below the dead-transmitter horizon (64
-/// byte-times, sec 3.3): a stall past it IS a dead transmitter and the frame
+/// byte-times, protocol sec 3.4): a stall past it IS a dead transmitter and the frame
 /// is sacrificed by design.
 #[apply(matrix)]
 fn plain_burst_survives_midframe_stall(baud_idx: u8) {

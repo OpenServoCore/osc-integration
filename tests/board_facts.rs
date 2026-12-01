@@ -1,15 +1,17 @@
 //! What osc-ident reads off a servo instead of a host board file: every
 //! board fact its steps and rules take, published read-only in CALIB and
-//! equal to the board file the image is built from (protocol sec 5.5).
+//! equal to the board file the image is built from.
 
 use control_table::descriptor::FieldDesc;
 use osc_integration::sim::{RamStore, Sim, Source, WireFrame, assert_valid, instruction, status};
-use osc_protocol::table::{STATUS_FLAG_CALIB_DEFAULTS, STATUS_FLAGS};
 use osc_protocol::wire::{Opcode, ResultCode};
+use osc_servo_abi::table::calib::addr::motor::R_Q12;
+use osc_servo_abi::table::{CALIB_BASE_ADDR, ControlTable};
+use osc_servo_abi::table::{
+    addr::telemetry::common::STATUS_FLAGS, telemetry::STATUS_FLAG_CALIB_DEFAULTS,
+};
 use osc_servo_core::BaudRate;
 use osc_servo_core::persist::{CALIB_LEN, Slot};
-use osc_servo_core::regions::calib::addr::motor::R_Q12;
-use osc_servo_core::regions::{CALIB_BASE_ADDR, ControlTable};
 use toml::de::{DeTable, DeValue};
 
 const ID: u8 = 1;

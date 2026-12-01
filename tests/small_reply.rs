@@ -32,8 +32,8 @@ use std::time::{Duration, Instant};
 
 use control_table::RegisterFile;
 use osc_protocol::wire::ResultCode;
-use osc_servo_core::Shared;
-use osc_servo_core::regions::telemetry::addr::tick;
+use osc_servo_abi::table::telemetry::addr::tick;
+use osc_servo_core::{Payload, Shared};
 use osc_servo_drivers::bus::snapshot::{self, Beat, Buf};
 use osc_servo_drivers::bus::tx::TxEngine;
 use osc_servo_drivers::traits::bus::{CrcEngine, TxWire};
@@ -79,7 +79,7 @@ struct Crc {
 impl CrcEngine for Crc {
     fn reset(&mut self) {}
     fn feed(&mut self, _span: &[u8]) {}
-    unsafe fn snapshot(&mut self, spans: &[&[u8]]) -> *mut u8 {
+    unsafe fn snapshot(&mut self, spans: &[*const [u8]]) -> *mut u8 {
         self.snapshots += 1;
         // SAFETY: the caller's total; `gather` hands the channel in-bounds
         // ends, which the assert holds to the beat's alignment.
@@ -144,14 +144,21 @@ fn a_two_byte_reply_loads_its_field_whole() {
     let mut torn = None;
     let mut reads = 0;
     while reads < READS && t0.elapsed() < RUN_FOR {
-        // The read path of `Dispatcher::read`: a slice of the live table,
+        // The read path of `Dispatcher::read`: a span of the live table,
         // staged as the status payload. Opaque, as on the chip, so the
         // optimizer cannot fold a byte-pair copy into one load.
         let data = std::hint::black_box(
-            RegisterFile::read(&shared.table, tick::POS, 2).expect("pos is in the table"),
+            shared
+                .table
+                .span(tick::POS, 2)
+                .expect("pos is in the table"),
         );
-        tx.stage(&mut crc, ID, ResultCode::Ok, false, data)
-            .expect("engine idle");
+        // SAFETY: the span lies in the leaked table, and the flipper stores
+        // it one whole field at a time.
+        tx.stage(&mut crc, ID, ResultCode::Ok, false, unsafe {
+            Payload::new(data)
+        })
+        .expect("engine idle");
         tx.trigger(&mut crc, None);
         let _ = tx.abort();
         let sent = {
@@ -257,10 +264,12 @@ fn read(
     shared: &Shared,
     shape: &Shape,
 ) -> Vec<u8> {
-    let spans: Vec<&[u8]> = shape
+    let spans: Vec<Payload> = shape
         .spans
         .iter()
-        .map(|&(addr, count)| RegisterFile::read(&shared.table, addr, count).expect("in the table"))
+        .map(|&(addr, count)| shared.table.span(addr, count).expect("in the table"))
+        // SAFETY: as in `a_two_byte_reply_loads_its_field_whole`.
+        .map(|s| unsafe { Payload::new(s) })
         .collect();
     // Opaque, as on the chip, so the optimizer cannot fold the copy.
     let spans = std::hint::black_box(spans);
@@ -278,10 +287,7 @@ fn read(
 fn race(shapes: &[Shape]) -> (u32, usize) {
     let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
     assert_eq!(
-        RegisterFile::read(&shared.table, 0, 1)
-            .expect("in the table")
-            .as_ptr() as usize
-            % 4,
+        shared.table.span(0, 1).expect("in the table").addr() % 4,
         0,
         "a table address and its pointer agree mod 4"
     );

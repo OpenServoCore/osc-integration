@@ -1,5 +1,5 @@
 //! Discrete-event core: the time domain, the event heap, and the single
-//! half-duplex wire model (`docs/osc-native-protocol.md` sec 2). Everything that
+//! half-duplex wire model (protocol sec 2). Everything that
 //! is *not* per-servo state lives here; the [`super::Sim`] facade owns this
 //! behind an `Rc<RefCell<_>>` so every provider can schedule into one queue.
 
@@ -8,13 +8,14 @@ use std::collections::BinaryHeap;
 
 use osc_servo_core::BaudRate;
 
+use super::cpu::KERNEL_PERIOD;
 use super::{Source, WireFrame};
 
 /// Transport tick domain (transport sec 1): 48 ticks/us makes every bit-time
 /// integral at all four rates (3M=16, 2M=24, 1M=48, 0.5M=96 ticks/bit).
 pub const TICKS_PER_US: u64 = 48;
 
-/// 10 bit-times per UART character (8N1) -- the byte and break unit (sec 2).
+/// 10 bit-times per UART character (8N1) -- the byte and break unit (protocol sec 2).
 const BITS_PER_BYTE: u64 = 10;
 
 /// SBK break length; measured ~14 bit-times, zero variance [F5]. `on_break`
@@ -46,7 +47,7 @@ pub fn break_wake_lead(baud: BaudRate) -> u64 {
     bit_ticks(baud) / 2
 }
 
-/// Who is driving the wire (sec 2 drive discipline). `Host` schedules the bus;
+/// Who is driving the wire (protocol sec 2 drive discipline). `Host` schedules the bus;
 /// `Servo(index)` is a replying node -- index, not id, so the F8 assert names
 /// an unambiguous node even mid-id-change.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -58,7 +59,7 @@ pub enum Talker {
 /// A scheduled wire/servo event. Ordered by `(time, seq)` for FIFO tie-breaks.
 pub enum Event {
     /// Break-detect point: ring one byte at every listener and wake the
-    /// receivers whose rate qualifies the span (sec 3.4: the detector is
+    /// receivers whose rate qualifies the span (protocol sec 3.4: the detector is
     /// length-qualified -- >=10 of the RECEIVER's bit-times -- so a break
     /// wakes only servos at or above `baud`). `break_start` is the
     /// recorded frame's `at`; the wake is delivered at break end.
@@ -68,7 +69,7 @@ pub enum Event {
         break_start: u64,
     },
     /// One data byte at its stop-bit sample point. A listener whose baud
-    /// differs from `baud` rings it garbled and is never woken (sec 3.4:
+    /// differs from `baud` rings it garbled and is never woken (protocol sec 3.4:
     /// errors don't interrupt; sub-10-bit lows are invisible to the
     /// detector).
     WireData {
@@ -83,7 +84,7 @@ pub enum Event {
     /// rings a 0x00 and wakes qualified receivers, invisible to the frame
     /// recorder (noise, not traffic).
     StrayBreak { baud: BaudRate },
-    /// Every servo's main-loop line sampler reads the wire once (sec 9.1,
+    /// Every servo's main-loop line sampler reads the wire once (protocol sec 8.1,
     /// `sample_rescue`, thread-level, not a vector) at [`Core::line_low`]'s
     /// level. A `pump` sample re-arms one sample period on while a held
     /// pulse lasts: the chip's idle wake cadence.
@@ -99,12 +100,12 @@ pub enum Event {
     /// A servo's tick-compare fired; `generation` guards against a cancelled/re-armed
     /// deadline (stale generations are dropped on delivery).
     Compare { servo: usize, generation: u64 },
-    /// Test-injected oscillator drift (sec 9.3): servo `servo`'s clock RATE
+    /// Test-injected oscillator drift (protocol sec 8.3): servo `servo`'s clock RATE
     /// becomes `ppm` here, continuously -- re-anchored, the reading never
     /// steps (thermal drift).
     SkewChange { servo: usize, ppm: i32 },
     /// The break vector enters: a test-injected spurious wake with NO new
-    /// wire byte (a coalesced or lagged break service -- sec 3.4's reason to
+    /// wire byte (a coalesced or lagged break service -- protocol sec 3.4's reason to
     /// demand idempotence), or a lagged break's own service.
     WakeRefire { servo: usize },
     /// A break's 0x00 lands in servo `servo`'s ring after its wake
@@ -192,6 +193,8 @@ pub struct Core {
     busy: Option<(Talker, u64)>,
     // A rescue pulse holding the line dominant over `[start, end)`.
     held: Option<(u64, u64)>,
+    // The sampler pump's grid phase, ticks (see `set_sample_phase`).
+    sample_phase: Option<u64>,
     pending: Option<PendingFrame>,
     recorded: Vec<WireFrame>,
     /// The end of the host's last byte sent with no break ahead of it.
@@ -210,6 +213,7 @@ impl Core {
             processed: 0,
             busy: None,
             held: None,
+            sample_phase: None,
             pending: None,
             recorded: Vec::new(),
             last_breakless_tx: None,
@@ -262,12 +266,12 @@ impl Core {
         Some(event)
     }
 
-    // --- wire drive discipline (sec 2, F8) -----------------------------------
+    // --- wire drive discipline (protocol sec 2, F8) --------------------------
 
     /// Claim the wire for `talker` over `[start, end)`. A different talker
     /// overlapping an existing claim is the reply gap regression -- panic
     /// loudly -- EXCEPT servo-vs-servo: simultaneous ENUM matchers collide by
-    /// sec 9.2 contract ("garbage IS the collision signal"), so that overlap is
+    /// protocol sec 8.2 contract ("garbage IS the collision signal"), so that overlap is
     /// recorded on the live frame instead. Host overlap stays the F8 panic.
     pub fn claim(&mut self, talker: Talker, start: u64, end: u64) {
         if let Some((owner, owner_end)) = self.busy
@@ -293,15 +297,25 @@ impl Core {
         self.busy = Some((talker, reach));
     }
 
-    // --- line level (sec 9.1 sampler) -------------------------------------
+    // --- line level (protocol sec 8.1 sampler) ----------------------------
 
     /// A rescue pulse holds the line over `[start, end)` (`u64::MAX` while
     /// its width is open): start the sampler pump once the pulse's own 0x00
     /// has rung at every receiver rate (a break and a bit at the slowest).
     pub fn hold_low(&mut self, start: u64, end: u64) {
         self.held = Some((start, end));
-        let first = start + break_ticks(BaudRate::B500000) + bit_ticks(BaudRate::B500000);
+        let first = match self.sample_phase {
+            Some(phase) => start + (phase + KERNEL_PERIOD - start % KERNEL_PERIOD) % KERNEL_PERIOD,
+            None => start + break_ticks(BaudRate::B500000) + bit_ticks(BaudRate::B500000),
+        };
         self.schedule(Event::LineSample { pump: true }, first);
+    }
+
+    /// Put the sampler pump on the absolute grid `phase + k * KERNEL_PERIOD`
+    /// (the chip's idle wakes follow the free-running kernel tick, not the
+    /// pulse), its first sample at or after the pulse start.
+    pub fn set_sample_phase(&mut self, phase: u64) {
+        self.sample_phase = Some(phase % KERNEL_PERIOD);
     }
 
     /// Close an open hold at `at`.
@@ -326,8 +340,8 @@ impl Core {
     // --- wire recorder ----------------------------------------------------
 
     /// Begin the frame a break opens; its ring image starts with the 0x00
-    /// break byte (sec 3.2 prefix). A servo break landing inside another
-    /// servo's frame is the sanctioned sec 9.2 collision: fold it into the live
+    /// break byte (protocol sec 3.2 prefix). A servo break landing inside another
+    /// servo's frame is the sanctioned protocol sec 8.2 collision: fold it into the live
     /// frame's record -- the wire carries one span of colliding energy, not
     /// two frames. Any host-involved overlap is a harness invariant break.
     pub fn begin_frame(&mut self, at: u64, talker: Talker) {

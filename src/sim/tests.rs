@@ -2,8 +2,8 @@
 //! real dispatch -> real TX engine -> recorded reply) before the test-suite
 //! chunks build on this facade.
 
-use osc_protocol::models::MODEL_OSC_SERVO;
 use osc_protocol::wire::{Opcode, ResultCode};
+use osc_servo_abi::models::MODEL_OSC_SERVO;
 use osc_servo_core::{BaudRate, FIRMWARE_VERSION};
 
 use super::{HandlerCost, Sim, core::TICKS_PER_US};
@@ -39,7 +39,7 @@ fn ping_round_trip() {
     let f = FIRMWARE_VERSION.to_le_bytes();
     assert_eq!(payload, &[m[0], m[1], f[0], f[1]]);
 
-    // Reply lead: >= reply gap (fixed us, sec 7) and < 200 us after the instruction.
+    // Reply lead: >= reply gap (fixed us, protocol sec 6) and < 200 us after the instruction.
     let lead = reply.at - inst.end;
     assert!(
         lead >= osc_servo_drivers::bus::REPLY_GAP_US as u64 * TICKS_PER_US,

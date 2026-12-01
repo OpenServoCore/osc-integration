@@ -1,6 +1,6 @@
 //! Cross-baud reception model: traffic sent at one rate, sampled by a
 //! receiver UART at another. This is the physics behind baud-migration
-//! garble (protocol sec 2 / sec 8): a slower talker's low runs stretch past
+//! garble (protocol sec 2 / sec 7): a slower talker's low runs stretch past
 //! the faster receiver's 10-bit break bar (spurious breaks + multiplied
 //! characters), while a faster talker's spans compress below the slower
 //! receiver's framing (most bytes vanish or merge).
@@ -18,7 +18,7 @@
 //! left sampling at a frame's end completes against idle-high at the next
 //! feed or flush.
 
-use osc_protocol::wire::BaudRate;
+use osc_servo_abi::baud::BaudRate;
 
 use super::core::bit_ticks;
 

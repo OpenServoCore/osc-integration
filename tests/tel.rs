@@ -1,4 +1,4 @@
-//! TEL burst semantics (protocol sec 5.6): a committed nonzero `tel_count`
+//! TEL burst semantics (protocol sec 4.4): a committed nonzero `tel_count`
 //! arms a bounded burst of `Stream` status frames the servo initiates on the
 //! main bus, the kernel owning the TX lane from the arm's ack to the LAST
 //! frame; host traffic in that window is ignored. A row is the table's
@@ -20,14 +20,15 @@ use osc_integration::sim::{
     Sim, Source, TelSample, WireFrame, assert_valid, expect_tel_payload, expect_tel_payload_rows,
     frame_crc_ok, instruction, status, tel_sample,
 };
+use osc_protocol::tel::STREAM_FLAG_LAST;
 use osc_protocol::tel::StreamFrame;
-use osc_protocol::wire::{Inst, Opcode, RESCUE_PULSE_MIN_US, ResultCode, STREAM_FLAG_LAST};
+use osc_protocol::wire::{Inst, Opcode, RESCUE_PULSE_MIN_US, ResultCode};
+use osc_servo_abi::table::control::addr::lifecycle::GOAL_DUTY;
+use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
+use osc_servo_abi::table::telemetry::addr::{estimates, tick};
+use osc_servo_abi::table::telemetry::tick_flag;
 use osc_servo_core::BaudRate;
 use osc_servo_core::TelemetryTick;
-use osc_servo_core::regions::control::addr::lifecycle::GOAL_DUTY;
-use osc_servo_core::regions::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
-use osc_servo_core::regions::telemetry::addr::{estimates, tick};
-use osc_servo_core::regions::telemetry::tick_flag;
 use osc_servo_core::tel::{Chunk, Chunks, STREAM_HDR};
 
 mod support;
@@ -293,7 +294,7 @@ fn burst_hold_commit() {
     );
 }
 
-/// sec 5.6: the servo owns the line from the arm's ack to the LAST frame. A
+/// protocol sec 4.4: the servo owns the line from the arm's ack to the LAST frame. A
 /// host write between two burst frames is ignored - no reply, no effect,
 /// the burst streams whole - and the first instruction after LAST is
 /// served, the ignored one never.
@@ -483,7 +484,7 @@ fn multi_servo_silence() {
     assert_eq!(status(servo[0]).0.result(), Some(ResultCode::Ok));
 }
 
-/// sec 9.1 own TX: HDSEL keeps the servo's own bytes out of its ring, so a
+/// protocol sec 8.1 own TX: HDSEL keeps the servo's own bytes out of its ring, so a
 /// main-loop line sample landing on a low bit of a burst frame finds the
 /// ring frozen. The sim reads every sample during own TX low (the worst
 /// case, samples phase-locked onto low bits): burst frames longer than the
@@ -591,7 +592,7 @@ fn track_rows_stream_in_order_and_loop() {
             "frame {i} payload"
         );
     }
-    let f = StreamFrame::parse(ROW.row_bytes(), status(burst[1]).1).expect("a frame");
+    let f = StreamFrame::parse(status(burst[1]).1, ROW.row_bytes()).expect("a frame");
     assert_eq!((f.seq, f.tick, f.len()), (1, 16, 16));
 
     // An empty track restores the synthesized samples, byte for byte.

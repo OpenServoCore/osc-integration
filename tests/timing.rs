@@ -1,19 +1,20 @@
-//! Sequencing-time properties of the osc-native transport (sec 4.1, 6, 7, 9.3).
+//! Sequencing-time properties of the osc-native transport (transport sec 5;
+//! protocol sec 5, 6, 8.3).
 //!
 //! The `Sim` dispatches with a ZERO CPU-time model: dispatch and CRC are
 //! instantaneous, so every tick here is pure wire/scheduling time. These are
 //! therefore SEQUENCING assertions -- they pin reply gap behaviour, chain-gap
 //! ordering, and drift tolerance against the ideal sim clock. Wall-clock
-//! turnaround (the ~41 us projection of sec 7) is the bench's job, not this suite.
+//! turnaround (the ~41 us projection) is the bench's job, not this suite.
 
 use osc_integration::sim::{
     HandlerCost, Sim, Source, WireFrame, assert_valid, instruction, status,
 };
 use osc_protocol::wire::{Opcode, ResultCode};
+use osc_servo_abi::table::PROFILE_BASE_ADDR;
+use osc_servo_abi::table::identity::addr::common::MODEL_NUMBER;
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::Frame;
-use osc_servo_core::regions::PROFILE_BASE_ADDR;
-use osc_servo_core::regions::identity::addr::common::MODEL_NUMBER;
 use rstest::rstest;
 use rstest_reuse::apply;
 
@@ -69,7 +70,7 @@ fn reply_lead_respects_reply_gap(baud_idx: u8) {
     let reply_gap = support::reply_gap_ticks();
     let lead = reps[0].at - host.end;
 
-    // Hard floor: reply gap, fixed us at every baud (sec 7).
+    // Hard floor: reply gap, fixed us at every baud (protocol sec 6).
     assert!(
         lead >= reply_gap,
         "{rate:?}: lead {lead} < reply gap {reply_gap}"
@@ -146,7 +147,7 @@ fn chain_gaps_scale_with_baud(baud_idx: u8) {
 
 #[apply(matrix)]
 fn skewed_servo_still_answers(baud_idx: u8) {
-    // +/-1 % is the worst untrimmed-HSI throw (sec 9.3). Cursor-verified wakes absorb
+    // +/-1 % is the worst untrimmed-HSI throw. Cursor-verified wakes absorb
     // the drift; nothing drops.
     let rate = BaudRate::from_idx(baud_idx).expect("valid baud idx");
     for skew in [-10_000i32, 10_000] {
@@ -169,7 +170,7 @@ fn skewed_servo_still_answers(baud_idx: u8) {
 #[apply(matrix)]
 fn skewed_servo_survives_long_frame(baud_idx: u8) {
     // The framer's deadline-B margin scales with footprint (footprint >> 6), so
-    // a long frame keeps enough slack for +1 % drift (sec 4.1 regression).
+    // a long frame keeps enough slack for +1 % drift (a regression).
     let rate = BaudRate::from_idx(baud_idx).expect("valid baud idx");
     let mut sim = Sim::new(rate);
     sim.add_servo_with(1, 10_000, 60);

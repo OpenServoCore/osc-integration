@@ -6,10 +6,11 @@
 //! cap, and the kernel reads that current through the shunt window one
 //! tick late. Every pin runs every seed: the worst seed is the verdict.
 
+use osc_integration::WholeTable;
 use osc_integration::plant::{FakeIo, RL_VBUS, RlPlant, duty_of, kernel, rl_motor, seed};
+use osc_servo_abi::table::config::ms_ticks;
 use osc_servo_core::kernel::phases::loops::limits::flag;
-use osc_servo_core::regions::config::ms_ticks;
-use osc_servo_core::{Kernel, Mode, RegionStorage, Shared, StallResponse};
+use osc_servo_core::{Kernel, Mode, Shared, StallResponse};
 
 const MID: u16 = 2050;
 const STALL_MS: u32 = 300;
@@ -71,7 +72,7 @@ impl Family {
     fn rig(&self, response: StallResponse) -> Shared {
         let sh = Shared::new();
         seed(&sh);
-        sh.table.with_mut(|t| {
+        sh.table.with_table_mut(|t| {
             t.calib.timing.i_window_min_ticks = 64;
             t.calib.timing.v_window_min_ticks = 64;
             let l = &mut t.config.limits;
@@ -112,7 +113,7 @@ fn locked(sh: &Shared, r_q12: u16, goal: i16) -> (Kernel<FakeIo>, RlPlant) {
     p.r_q12 = r_q12;
     let mut k = kernel();
     run(&mut k, sh, &mut p, 400);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.goal_duty = goal;
         t.control.lifecycle.torque_enable = true;
     });
@@ -120,15 +121,15 @@ fn locked(sh: &Shared, r_q12: u16, goal: i16) -> (Kernel<FakeIo>, RlPlant) {
 }
 
 fn i_lim(sh: &Shared) -> u16 {
-    sh.table.with(|t| t.telemetry.estimates.i_lim_counts)
+    sh.table.with_table(|t| t.telemetry.estimates.i_lim_counts)
 }
 
 fn flags(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.state.limit_flags)
+    sh.table.with_table(|t| t.telemetry.state.limit_flags)
 }
 
 fn faults(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.common.fault_flags)
+    sh.table.with_table(|t| t.telemetry.common.fault_flags)
 }
 
 /// The tick the press folded at a locked rotor drawing `frac`/100 of the
@@ -136,7 +137,7 @@ fn faults(sh: &Shared) -> u8 {
 fn fold_tick(f: &Family, frac: u32, cap: u16) -> Option<u32> {
     let sh = f.rig(StallResponse::Yield);
     sh.table
-        .with_mut(|t| t.config.limits.current_limit_counts = cap);
+        .with_table_mut(|t| t.config.limits.current_limit_counts = cap);
     let (mut k, mut p) = locked(&sh, f.r_q12, f.duty_at(frac));
     (0..(STALL_MS + SETTLE_MS) * MS).find(|_| {
         run(&mut k, &sh, &mut p, 1);
@@ -188,7 +189,7 @@ fn raising_the_cap_does_not_move_the_trip() {
         );
         let sh = f.rig(StallResponse::Yield);
         sh.table
-            .with_mut(|t| t.config.limits.current_limit_counts = f.cap.saturating_mul(2));
+            .with_table_mut(|t| t.config.limits.current_limit_counts = f.cap.saturating_mul(2));
         let (mut k, mut p) = locked(&sh, f.r_q12, f.duty_at(over));
         run(&mut k, &sh, &mut p, (STALL_MS + SETTLE_MS) * MS);
         assert_eq!(
@@ -212,9 +213,9 @@ fn permit_lifts_the_press_not_the_cap() {
         let mut r = Vec::new();
         for _ in 0..4 {
             sh.table
-                .with_mut(|t| t.control.lifecycle.stall_permit = true);
+                .with_table_mut(|t| t.control.lifecycle.stall_permit = true);
             sh.permit_after_commit(
-                osc_servo_core::regions::control::addr::lifecycle::STALL_PERMIT,
+                osc_servo_abi::table::control::addr::lifecycle::STALL_PERMIT,
                 1,
             );
             r.extend(run(&mut k, &sh, &mut p, 250 * MS));

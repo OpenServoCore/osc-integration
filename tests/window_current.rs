@@ -6,12 +6,13 @@
 //! The rig is the servo of record's (`mg90_d`), its plant's shunt reading
 //! the bench winding's conductance ([`mg90_d::WINDOW_G`]).
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d;
 use osc_integration::plant::FakeIo;
+use osc_servo_abi::table::telemetry::tick_flag;
 use osc_servo_core::kernel::DECIM_MED;
-use osc_servo_core::regions::telemetry::tick_flag;
-use osc_servo_core::{Kernel, Mode, RegionStorage, Shared};
+use osc_servo_core::{Kernel, Mode, Shared};
 
 /// Counts the winding may sit off the goal and the published current off
 /// the winding: the plant carries the whole-pulse fit's 3.81 mS and the set
@@ -36,7 +37,7 @@ fn held(goal: i16) -> (f64, f64) {
     for _ in 0..400 {
         tick(&mut k, &sh, &mut p);
     }
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.mode = Mode::Current;
         t.control.lifecycle.goal_current = goal;
         t.control.lifecycle.torque_enable = true;
@@ -50,13 +51,13 @@ fn held(goal: i16) -> (f64, f64) {
         winding += p.i;
         let (i, flags) = sh
             .table
-            .with(|t| (t.telemetry.tick.i_tick_counts, t.telemetry.tick.tick_flags));
+            .with_table(|t| (t.telemetry.tick.i_tick_counts, t.telemetry.tick.tick_flags));
         if flags & tick_flag::I_VALID != 0 {
             read += i as f64;
             rows += 1;
         }
     }
-    let faults = sh.table.with(|t| t.telemetry.common.fault_flags);
+    let faults = sh.table.with_table(|t| t.telemetry.common.fault_flags);
     assert_eq!(faults, 0, "goal {goal}");
     assert!(rows >= 1900, "goal {goal}: {rows} read rows of 2000");
     (winding / 2000.0, read / rows as f64)
@@ -111,7 +112,7 @@ fn cruise(slope: f64) -> Vec<Half> {
     });
     let (g, arr) = sh
         .table
-        .with(|t| (t.calib.motor.g_window_q016 as i64, mg90::ARR as i64));
+        .with_table(|t| (t.calib.motor.g_window_q016 as i64, mg90::ARR as i64));
     let k_q16 = (g * mg90::TIMING.recip_arr_q24 as i64 * mg90_d::VBUS as i64) >> 24;
     let mut k = mg90::kernel();
     let mut p = mg90_d::plant(400.0, 1);
@@ -121,7 +122,7 @@ fn cruise(slope: f64) -> Vec<Half> {
     });
     let m = mg90_d::motor();
     sh.table
-        .with_mut(|t| t.control.lifecycle.torque_enable = true);
+        .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
     let mut halves = vec![];
     for period in 0..1900 {
         let mut h = Half {
@@ -130,7 +131,7 @@ fn cruise(slope: f64) -> Vec<Half> {
         };
         for _ in 0..DECIM_MED {
             tick(&mut k, &sh, &mut p);
-            let (i, duty, vdiff, flags) = sh.table.with(|t| {
+            let (i, duty, vdiff, flags) = sh.table.with_table(|t| {
                 let tk = &t.telemetry.tick;
                 (
                     tk.i_tick_counts,

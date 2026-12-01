@@ -1,5 +1,5 @@
 //! Cross-baud garble and the parked resolver (the fleet-mute RCA,
-//! `docs/osc-native-protocol.md` sec 3.4 / sec 8): garble that spells a
+//! protocol sec 3.4 / sec 7): garble that spells a
 //! plausible frame prefix parks the resolver on a phantom footprint until
 //! the next frame's break, whose hardware ring position ends it (a frame
 //! never straddles a break). Data alone would recover only by the starve
@@ -13,7 +13,8 @@
 //! only see the paced choreographies -- by design, those are always clean.
 
 use osc_integration::sim::{Sim, Source, instruction};
-use osc_protocol::wire::{BaudRate, Opcode, STARVE_HORIZON_BYTE_TIMES};
+use osc_protocol::wire::{Opcode, STARVE_HORIZON_BYTE_TIMES};
+use osc_servo_abi::baud::BaudRate;
 
 const ID5: u8 = 5;
 
@@ -87,7 +88,7 @@ fn migration_garble_storms_the_switched_receiver() {
     let s = sim.add_servo(ID5);
     sim.run();
     // WRITE baud_rate_idx = 3: acks at 1M, applies after.
-    let [lo, hi] = osc_protocol::table::BAUD_RATE_IDX.to_le_bytes();
+    let [lo, hi] = osc_servo_abi::table::addr::config::common::BAUD_RATE_IDX.to_le_bytes();
     sim.host_send(&instruction(
         ID5,
         Opcode::Write,

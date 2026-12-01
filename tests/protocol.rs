@@ -1,4 +1,4 @@
-//! Instruction-set semantics (`docs/osc-native-protocol.md` sec 5): each case
+//! Instruction-set semantics (protocol sec 4): each case
 //! builds a sealed host instruction, runs the sim, and asserts on the decoded
 //! status frame + table state. Reads as the spec -- plain assertions, no
 //! snapshots.
@@ -7,10 +7,10 @@ use osc_integration::sim::{
     HandlerCost, Sim, Source, WireFrame, assert_valid, instruction, status,
 };
 use osc_protocol::wire::{Id, Inst, MgmtOp, Opcode, ResultCode};
-use osc_servo_core::regions::PROFILE_BASE_ADDR;
-use osc_servo_core::regions::config::addr::common::{BAUD_RATE_IDX, ID};
-use osc_servo_core::regions::control::addr::lifecycle::TORQUE_ENABLE;
-use osc_servo_core::regions::profile::span_word;
+use osc_servo_abi::table::PROFILE_BASE_ADDR;
+use osc_servo_abi::table::config::addr::common::{BAUD_RATE_IDX, ID};
+use osc_servo_abi::table::control::addr::lifecycle::TORQUE_ENABLE;
+use osc_servo_abi::table::profile::span_word;
 use osc_servo_core::{BaudRate, Reboot};
 use rstest::rstest;
 use rstest_reuse::apply;
@@ -124,7 +124,7 @@ fn read_over_ceiling_is_limit(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     sim.add_servo(ID5);
 
-    // count 253 exceeds the 252 B frame ceiling (sec 5.1).
+    // count 253 exceeds the 252 B frame ceiling (protocol sec 4.1).
     sim.host_send(&instruction(ID5, Opcode::Read, 0, &[0, 0, 253, 0]));
     let frames = sim.run();
 
@@ -211,7 +211,7 @@ fn hold_then_commit_applies_atomically(baud_idx: u8) {
 
 #[apply(matrix)]
 fn large_write_stages_and_applies(baud_idx: u8) {
-    // LEN is the only size limit (sec 5.1): the largest legal write - the
+    // LEN is the only size limit (protocol sec 4.1): the largest legal write - the
     // whole 64 B PROFILE region, the map's widest rule-free writable span -
     // stages like any other and commits at its verdict.
     let mut sim = sim(baud_idx);
@@ -244,7 +244,11 @@ fn mgmt_reboot_acks_then_surfaces(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
 
-    let payload = [MgmtOp::Reboot as u8, Reboot::MODE_BOOTLOADER, baud_idx];
+    let payload = [
+        MgmtOp::Reboot as u8,
+        osc_protocol::frame::REBOOT_MODE_BOOTLOADER,
+        baud_idx,
+    ];
     sim.host_send(&instruction(ID5, Opcode::Mgmt, 0, &payload));
     let frames = sim.run();
 
@@ -273,7 +277,7 @@ fn mgmt_save_without_store_is_hardware_error(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     sim.add_servo(ID5);
 
-    // SAVE (sec 9.4) on a servo with no persistence store seeded -> `hardware`.
+    // SAVE (protocol sec 8.4) on a servo with no persistence store seeded -> `hardware`.
     sim.host_send(&instruction(ID5, Opcode::Mgmt, 0, &[MgmtOp::Save as u8]));
     let frames = sim.run();
 
@@ -281,14 +285,14 @@ fn mgmt_save_without_store_is_hardware_error(baud_idx: u8) {
     assert_eq!(inst.result(), Some(ResultCode::Hardware));
 }
 
-/// Broadcast MGMT ENUM args: `prefix_len` bits + the prefix bytes (sec 9.2).
+/// Broadcast MGMT ENUM args: `prefix_len` bits + the prefix bytes (protocol sec 8.2).
 fn enum_args(prefix_len: u8, prefix: &[u8]) -> Vec<u8> {
     let mut args = vec![MgmtOp::Enum as u8, prefix_len];
     args.extend_from_slice(prefix);
     args
 }
 
-/// Broadcast MGMT ASSIGN args: `uid(12)` + `new_id` (sec 9.2).
+/// Broadcast MGMT ASSIGN args: `uid(12)` + `new_id` (protocol sec 8.2).
 fn assign_args(uid: [u8; 16], new_id: u8) -> Vec<u8> {
     let mut args = vec![MgmtOp::Assign as u8];
     args.extend_from_slice(&uid);
@@ -303,7 +307,7 @@ fn mgmt_enum_prefix_selects_the_matching_servo(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     sim.add_servo(ID5);
     let b = sim.add_servo(6);
-    // Distinct on bit 0 (the LSB-first stream's first bit, sec 9.2).
+    // Distinct on bit 0 (the LSB-first stream's first bit, protocol sec 8.2).
     sim.seed_servo_uid(0, [0x00; 16]);
     sim.seed_servo_uid(b, [0x01, 0xBB, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
@@ -340,7 +344,7 @@ fn mgmt_enum_empty_prefix_is_the_tree_root(baud_idx: u8) {
     assert_eq!(payload, sim.servo_uid(s));
 }
 
-/// sec 9.2: a staged ENUM reply is collision-tolerant -- a peer's break landing
+/// protocol sec 8.2: a staged ENUM reply is collision-tolerant -- a peer's break landing
 /// in its reply gap (exactly the transport's staged-reply-kill evidence)
 /// must not silence it. Before the ENUM exemption the kill made the laggard
 /// of two matchers yield, the wire carried one clean frame, and the walk
@@ -372,7 +376,7 @@ fn mgmt_enum_reply_survives_a_peer_break_in_the_reply_gap(baud_idx: u8) {
 /// Two matchers, one trigger lagging past the leader's break (the handler
 /// cost stands in for the silicon's dispatch-latency spread): the wire must
 /// carry the collision -- never one clean frame with the laggard silent
-/// (sec 9.2 "garbage IS the collision signal"; the yield hid id 1 from
+/// (protocol sec 8.2 "garbage IS the collision signal"; the yield hid id 1 from
 /// 65% of fleet walks at 1M).
 #[test_log::test]
 fn mgmt_enum_two_matchers_collide_never_one_clean_frame() {
@@ -420,7 +424,7 @@ fn mgmt_enum_mismatch_draws_silence(baud_idx: u8) {
     sim.add_servo(ID5);
     sim.seed_servo_uid(0, [0x00; 16]);
 
-    // An empty subtree answers with a timeout, never a nack (sec 9.2).
+    // An empty subtree answers with a timeout, never a nack (protocol sec 8.2).
     sim.host_send(&instruction(
         BROADCAST,
         Opcode::Mgmt,
@@ -448,7 +452,7 @@ fn mgmt_enum_malformed_is_silent_on_broadcast_error_unicast(baud_idx: u8) {
     let frames = sim.run();
     assert!(servo_frames(&frames).is_empty());
 
-    // ...while the same malformed query unicast gets the sec 5.3 layer-2 verdict.
+    // ...while the same malformed query unicast gets the protocol sec 4.3 layer-2 verdict.
     sim.host_send(&instruction(ID5, Opcode::Mgmt, 0, &enum_args(129, &[])));
     let frames = sim.run();
     let (inst, _) = status(sole_reply(&frames));
@@ -512,8 +516,8 @@ fn mgmt_assign_invalid_id_nacks_validation(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
 
-    // The sole UID match may nack without colliding (sec 9.2); 250 is past the
-    // unicast ceiling (sec 3.1).
+    // The sole UID match may nack without colliding (protocol sec 8.2); 250 is past the
+    // unicast ceiling (protocol sec 3.1).
     sim.host_send(&instruction(
         BROADCAST,
         Opcode::Mgmt,
@@ -534,7 +538,7 @@ fn profile_read_gathers_configured_spans(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
 
-    // Configure slot 0 over the wire (sec 5.2: ordinary WRITEs, no new
+    // Configure slot 0 over the wire (protocol sec 4.2: ordinary WRITEs, no new
     // instruction): model + the fw low byte (3 B at 0x000, odd length -- no
     // parity constraint) then the comms id byte.
     let words = [span_word(0, 3), span_word(ID, 1)];
@@ -568,7 +572,7 @@ fn profile_read_unconfigured_slot_is_range(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     sim.add_servo(ID5);
 
-    // Slot 1 was never configured (all words disabled) -> `range` (sec 5.3).
+    // Slot 1 was never configured (all words disabled) -> `range` (protocol sec 4.3).
     sim.host_send(&instruction(ID5, Opcode::Read, Inst::FLAG_PROFILE, &[1]));
     let frames = sim.run();
     let (inst, _) = status(sole_reply(&frames));
@@ -610,7 +614,7 @@ fn corrupt_crc_gets_no_reply_and_counts(baud_idx: u8) {
     sim.host_send(&frame);
     let frames = sim.run();
 
-    // sec 5.3 layer 1: a corrupt frame is dropped silently and counted.
+    // protocol sec 4.3 layer 1: a corrupt frame is dropped silently and counted.
     assert!(servo_frames(&frames).is_empty());
     let d = sim.servo_diag(s);
     assert_eq!(d.crc_fail_count, 1);
@@ -644,7 +648,7 @@ fn alert_bit_mirrors_fault_flags(baud_idx: u8) {
     let (inst, _) = status(sole_reply(&frames));
     assert!(
         inst.alert(),
-        "ALERT set while fault_flags nonzero (sec 5.3)"
+        "ALERT set while fault_flags nonzero (protocol sec 4.3)"
     );
 
     sim.servo_table_mut(s, |t| t.telemetry.common.fault_flags = 0);
@@ -689,7 +693,7 @@ fn baud_change_acks_then_switches() {
     sim.add_servo(ID5);
 
     // WRITE baud_rate_idx -> 3M. The ack leaves at the OLD 1M baud: the deferred
-    // apply lands only after the reply fully drains (sec 4.2).
+    // apply lands only after the reply fully drains (transport sec 3).
     let a = BAUD_RATE_IDX.to_le_bytes();
     sim.host_send_at(
         0,

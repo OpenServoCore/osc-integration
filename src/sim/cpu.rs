@@ -783,9 +783,10 @@ impl Cpu {
 
 #[cfg(test)]
 mod tests {
+    use crate::WholeTable;
     use osc_servo_core::budget::Events;
     use osc_servo_core::kernel::DECIM_MED;
-    use osc_servo_core::{Mode, RegionStorage, SensorFrame, Shared};
+    use osc_servo_core::{Mode, SensorFrame, Shared};
 
     use super::*;
     use crate::plant::{BIAS, kernel, seed, vbus_raw};
@@ -796,7 +797,7 @@ mod tests {
 
     fn write_config(sh: &Shared, f: impl FnOnce(&mut osc_servo_core::ControlTable)) {
         sh.config_commit_begin();
-        sh.table.with_mut(f);
+        sh.table.with_table_mut(f);
         sh.config_commit_end();
     }
 

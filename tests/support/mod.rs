@@ -1,6 +1,6 @@
 //! Shared harness for the integration suite: the baud sweep template and its
-//! `Sim` builder. A test `#[apply(matrix)]`s a case per wire baud (sec 2 of
-//! `osc-native-protocol.md`); the folded-in `#[test_log::test]` routes the
+//! `Sim` builder. A test `#[apply(matrix)]`s a case per wire baud (protocol
+//! sec 2); the folded-in `#[test_log::test]` routes the
 //! core-lib `log` traces to env_logger (gated on `RUST_LOG`).
 //!
 //! Included via `mod support;` from every test binary, so each item carries a
@@ -74,7 +74,7 @@ pub fn byte_ticks(baud_idx: u8) -> u64 {
     48 * 1_000_000 / hz * 10
 }
 
-/// reply gap in sim ticks -- fixed time at every baud (sec 7), imported from the
+/// reply gap in sim ticks -- fixed time at every baud (protocol sec 6), imported from the
 /// driver so the pin cannot drift from the spec constant.
 #[allow(dead_code)]
 pub fn reply_gap_ticks() -> u64 {

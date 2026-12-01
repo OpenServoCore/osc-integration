@@ -7,6 +7,7 @@
 //! runs OpenLoop. The rigs are the servo of record's (`mg90_d`), whose set
 //! carries the ceiling, and the factory block as the chip seeds it.
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d;
 use osc_integration::plant::{BIAS, FakeIo, RlPlant, TIMING, duty_of, kernel, last_cmd};
@@ -17,7 +18,7 @@ use osc_integration::sim::{
 use osc_servo_core::estimator::thermal::{NtcCfg, ThermCfg, WindingTherm, ntc_cc};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::kernel::phases::loops::faults::{BIT_CONFIG, CODE_CONFIG};
-use osc_servo_core::{ImageState, Kernel, Mode, MotorCmd, ProtectionSeed, RegionStorage, Shared};
+use osc_servo_core::{ImageState, Kernel, Mode, MotorCmd, ProtectionSeed, Shared};
 
 /// The set of record's speed ceiling, c/s: the maker's 600 deg/s at
 /// 4.8 V derated by 2/3, on the set's 20.13 counts per degree, 8050.65
@@ -31,11 +32,11 @@ const FLAG_UNSET: u8 = 1 << 5;
 
 fn faults(sh: &Shared) -> (u8, u8) {
     sh.table
-        .with(|t| (t.telemetry.common.fault_flags, t.telemetry.state.fault_code))
+        .with_table(|t| (t.telemetry.common.fault_flags, t.telemetry.state.fault_code))
 }
 
 fn limit_flags(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.state.limit_flags)
+    sh.table.with_table(|t| t.telemetry.state.limit_flags)
 }
 
 /// The record rig at rest at `lin`, torque off, `cfg` over the set.
@@ -60,7 +61,7 @@ fn run(k: &mut Kernel<FakeIo>, sh: &Shared, p: &mut Mg90, ticks: u32) -> Vec<(f6
 }
 
 fn torque_on(sh: &Shared, mode: Mode, f: impl FnOnce(&mut osc_servo_core::ControlTable)) {
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.mode = mode;
         f(t);
         t.control.lifecycle.torque_enable = true;
@@ -131,7 +132,9 @@ fn current_mode_folds_under_the_speed_ceiling() {
     let (sh, mut p) = record(400.0, |_| {});
     let mut k = mg90::kernel();
     run(&mut k, &sh, &mut p, 400);
-    let cap = sh.table.with(|t| t.config.limits.current_limit_counts) as i16;
+    let cap = sh
+        .table
+        .with_table(|t| t.config.limits.current_limit_counts) as i16;
     torque_on(&sh, Mode::Current, |t| {
         t.control.lifecycle.goal_current = cap
     });
@@ -268,7 +271,7 @@ fn a_live_zero_cap_write_stops_a_running_closed_loop() {
         assert!(drives(&run(&mut k, &sh, &mut p, 2_000)), "{mode:?}: drives");
         sh.config_commit_begin();
         sh.table
-            .with_mut(|t| t.config.limits.current_limit_counts = 0);
+            .with_table_mut(|t| t.config.limits.current_limit_counts = 0);
         sh.config_commit_end();
         let cmds = run(&mut k, &sh, &mut p, 3 * DECIM_MED as u32);
         assert_eq!(faults(&sh), (BIT_CONFIG, CODE_CONFIG), "{mode:?}");
@@ -307,7 +310,7 @@ fn the_factory_block_refuses_current_mode_and_runs_openloop() {
             .collect()
     };
     run(&sh, 400);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.mode = Mode::OpenLoop;
         t.control.lifecycle.goal_duty = 5000;
         t.control.lifecycle.torque_enable = true;
@@ -319,12 +322,12 @@ fn the_factory_block_refuses_current_mode_and_runs_openloop() {
             .any(|c| matches!(c, MotorCmd::Drive { ticks, .. } if *ticks != 0)),
         "OpenLoop drives"
     );
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.torque_enable = false;
         t.control.lifecycle.goal_duty = 0;
     });
     run(&sh, 2 * DECIM_MED as u32);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.mode = Mode::Current;
         t.control.lifecycle.goal_current = 200;
         t.control.lifecycle.torque_enable = true;

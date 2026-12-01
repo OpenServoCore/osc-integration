@@ -1,7 +1,7 @@
-//! Framing faults and recovery (`docs/osc-native-protocol.md` sec 3.2, sec 3.3,
-//! sec 9.1). These document the break-framed convergence story: a corrupted
+//! Framing faults and recovery (protocol sec 3.2, sec 3.3,
+//! sec 8.1). These document the break-framed convergence story: a corrupted
 //! frame is lost to its CRC, and the next break re-anchors cleanly -- anchor
-//! parity is irrelevant (sec 3.2 self-aligning feed). Plain assertions on the
+//! parity is irrelevant (the self-aligning feed). Plain assertions on the
 //! observed diagnostics counters.
 
 use osc_integration::sim::{
@@ -9,9 +9,9 @@ use osc_integration::sim::{
     assert_valid, instruction, status, status_frame,
 };
 use osc_protocol::wire::{Inst, Opcode, ResultCode, STARVE_HORIZON_BYTE_TIMES};
+use osc_servo_abi::table::control::addr::lifecycle::{GOAL_VELOCITY, TORQUE_ENABLE};
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::Frame;
-use osc_servo_core::regions::control::addr::lifecycle::{GOAL_VELOCITY, TORQUE_ENABLE};
 use rstest::rstest;
 use rstest_reuse::apply;
 
@@ -55,7 +55,7 @@ fn midframe_garble_costs_one_frame() {
     sim.inject_garble_at(50, 0xAA);
 
     // Frame B: the stray byte advanced the ring by one, so B anchors at ODD
-    // parity -- irrelevant (sec 3.2 self-aligning feed): B validates, applies,
+    // parity -- irrelevant (the self-aligning feed): B validates, applies,
     // and acks. Convergence costs exactly the one garbled frame.
     sim.host_send_at(1000, &write_gv(ID5, 0x0B0B0B0B));
 
@@ -80,7 +80,7 @@ fn lone_garble_costs_nothing(baud_idx: u8) {
     let s = sim.add_servo(ID5);
 
     // A lone garble byte on an idle bus advances the ring by one -> the next
-    // frame anchors at odd parity -- irrelevant (sec 3.2): answered normally.
+    // frame anchors at odd parity -- irrelevant: answered normally.
     sim.inject_garble_at(10, 0xAA);
     sim.host_send_at(100, &instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
@@ -98,7 +98,7 @@ fn truncated_frame_starves_then_recovers(baud_idx: u8) {
 
     // A sealed WRITE cut to 6 ring bytes (break + ID,LEN,INST,addr0,addr1): the
     // header parses and computes a frame end that never arrives -> the framer's
-    // end-recheck plateau exhausts and the frame is dropped (sec 4.1). 6 B is even,
+    // end-recheck plateau exhausts and the frame is dropped (transport sec 5). 6 B is even,
     // so ring parity is preserved (no rearm needed).
     let full = write_gv(ID5, 0x11223344);
     sim.host_send_at(0, &full[..6]);
@@ -160,7 +160,7 @@ fn break_preempts_partial_frame(baud_idx: u8) {
     let s = sim.add_servo(ID5);
 
     // A truncated frame immediately followed by a complete ping (back-to-back):
-    // the ping's fresh break preempts the in-flight partial frame (sec 3.3) ->
+    // the ping's fresh break preempts the in-flight partial frame (protocol sec 3.3) ->
     // one framing_drop, and the ping re-anchors and is answered.
     let full = write_gv(ID5, 0x11223344);
     sim.host_send(&full[..6]);
@@ -233,7 +233,7 @@ fn break_after_covered_cancels_front_loaded_read() {
         "the preempted read is counted"
     );
 
-    // The bus heals (sec 3.2) and answers a following read within the heal bound.
+    // The bus heals (protocol sec 3.3) and answers a following read within the heal bound.
     let mut answered = false;
     for k in 0..3u64 {
         sim.host_send_at(
@@ -253,7 +253,7 @@ fn break_after_covered_cancels_front_loaded_read() {
 
 #[apply(matrix)]
 fn crc_fail_write_reverts_and_keeps_held_entry(baud_idx: u8) {
-    // sec 5.3 L1 across frames: a bad-CRC pending write must revert without
+    // protocol sec 4.3 L1 across frames: a bad-CRC pending write must revert without
     // disturbing entries HELD by an earlier frame. A HOLD stages torque_enable;
     // a corrupt plain write of goal_velocity is staged on top then reverted;
     // COMMIT must land only the held torque_enable.
@@ -308,7 +308,7 @@ fn break_preempts_pending_write_then_recovers() {
         "a preempted write must not mutate the table"
     );
 
-    // Heal (sec 3.2) and confirm a following write applies + acks.
+    // Heal (protocol sec 3.3) and confirm a following write applies + acks.
     let mut applied = false;
     for k in 0..3u64 {
         sim.host_send_at(300 + k * 300, &write_gv(ID5, 0x0C0C0C0C));
@@ -381,7 +381,7 @@ fn latched_refires_mid_frame_never_kill_the_trusted_stream(baud_idx: u8) {
 #[test]
 fn foreign_baud_garbage_recovers_within_the_data_bound() {
     // Foreign-baud recovery, specified to the fault contract (osc-native
-    // sec 3.4): a probe at a foreign baud rings FE-dense garble, and a
+    // protocol sec 3.4): a probe at a foreign baud rings FE-dense garble, and a
     // phantom header inside it (garbage LEN) claims interior. Instructions
     // following at the servo's own baud feed that interior -- and since an
     // FE carries no position, NOTHING may kill the phantom by fault evidence
@@ -441,7 +441,7 @@ fn rescue_pulse_drops_to_500k() {
     let mut sim = Sim::new(BaudRate::B1000000);
     let s = sim.add_servo(ID5);
 
-    // A >=300 us dominant low is a rescue command (sec 9.1): volatile switch to 0.5M.
+    // A >=300 us dominant low is a rescue command (protocol sec 8.1): volatile switch to 0.5M.
     sim.hold_line_low_at(0, 400);
     sim.run();
 
@@ -457,7 +457,7 @@ fn rescue_pulse_drops_to_500k() {
     assert!(servo_frames(&frames).is_empty());
 
     // Talk at the rescue rate. The mismatched traffic left unparseable garble
-    // in the ring (byte count at a wrong-rate receiver is arbitrary), so sec 3.2
+    // in the ring (byte count at a wrong-rate receiver is arbitrary), so protocol sec 3.3
     // allows one frame for the parity self-heal: the first valid ping may be
     // spent on drop + rearm, the second must answer.
     sim.set_host_baud(BaudRate::B500000);
@@ -474,13 +474,13 @@ fn rescue_pulse_drops_to_500k() {
             break;
         }
     }
-    let inst = reply.expect("rescue ping answered within the sec 3.2 heal bound");
+    let inst = reply.expect("rescue ping answered within the protocol sec 3.3 heal bound");
     assert_eq!(inst.result(), Some(ResultCode::Ok));
 }
 
 #[test]
 fn zero_payload_write_does_not_trip_rescue() {
-    // sec 9.1 phantom-rescue regression net: a long WRITE of zeros keeps the
+    // protocol sec 8.1 phantom-rescue regression net: a long WRITE of zeros keeps the
     // line dominant for most of its wire time (a zero byte is low for 9 of
     // its 10 bit-times) -- bench-caught on the FE-era confirm, which sampled
     // mid-payload and dropped the rate mid-instruction. The veto now lives
@@ -511,7 +511,7 @@ fn short_break_is_not_rescue(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
 
-    // Ordinary frames, each led by a normal break (risen by ISR entry, sec 9.1) --
+    // Ordinary frames, each led by a normal break (risen by ISR entry, protocol sec 8.1) --
     // no false rescue, diagnostics stay clean across several exchanges.
     for k in 0..4 {
         sim.host_send(&instruction(ID5, Opcode::Ping, 0, &[]));
@@ -536,7 +536,7 @@ fn short_break_is_not_rescue(baud_idx: u8) {
 /// design (errors never interrupt; the break detector is the only wake --
 /// transport sec 7)
 /// has no mute and nothing to wedge: faster-baud garble rings silently (zero
-/// wakes, sec 3.4), slower-baud garble wakes into junk that dies by data, and
+/// wakes, protocol sec 3.4), slower-baud garble wakes into junk that dies by data, and
 /// after one starve horizon of silence the servo answers at its configured
 /// rate.
 #[test]
@@ -570,7 +570,7 @@ fn wrong_baud_marination_never_deafens() {
 
 /// The rescue half of the wedge: the wedged fleet was deaf-to-rescue because
 /// both rescue paths sat behind the muted wake. With the wake unmutable, a
-/// rescue pulse into a freshly marinated bus must run the sec 9.1 confirm chain
+/// rescue pulse into a freshly marinated bus must run the protocol sec 8.1 confirm chain
 /// and the servo must answer at the 0.5M rescue rate.
 #[test]
 fn rescue_reaches_a_marinated_servo() {

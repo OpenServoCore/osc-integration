@@ -3,8 +3,9 @@
 
 use osc_integration::sim::boot::{self, BOOT_VERSION, CAPACITY, COMPAT, PAGE, SLOT_BITS, UID_LEN};
 use osc_integration::sim::{Sim, instruction};
+use osc_protocol::frame::REBOOT_MODE_BOOTLOADER;
 use osc_protocol::wire::{MgmtOp, Opcode};
-use osc_servo_core::{BaudRate, Reboot};
+use osc_servo_core::BaudRate;
 use tinyboot_protocol::crc::{CRC_INIT, crc16};
 use tinyboot_protocol::{BaudRate as TbBaud, Cmd, ResetFlags, Status, WriteFlags, pack_version};
 
@@ -219,7 +220,7 @@ fn hooks_fail_power_cycle_and_ignore() {
     sim.set_self_reboot(true);
     sim.ignore_next_boot_reboot(1);
     sim.ignore_next_boot_reboot(1);
-    let to_boot = [MgmtOp::Reboot as u8, Reboot::MODE_BOOTLOADER, 0];
+    let to_boot = [MgmtOp::Reboot as u8, REBOOT_MODE_BOOTLOADER, 0];
     for id in [1, 2, 2] {
         sim.host_send(&instruction(id, Opcode::Mgmt, 0, &to_boot));
         sim.run();

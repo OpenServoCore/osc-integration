@@ -6,15 +6,16 @@
 //! folds the limit to `yield_current_counts`, `stall_time_ticks` on. Under Yield the
 //! shaft then gives way to where the spring meets the fold, past
 //! `pos_error_counts`, and the position error timer does not run while the
-//! fold is latched (protocol sec 5.7, sec 5.8).
+//! fold is latched.
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d;
 use osc_integration::plant::FakeIo;
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::kernel::phases::loops::faults::{CODE_NONE, CODE_POSITION_ERROR, CODE_STALL};
 use osc_servo_core::kernel::phases::loops::limits::flag;
-use osc_servo_core::{ControlTable, Kernel, MotorCmd, RegionStorage, Shared, StallResponse};
+use osc_servo_core::{ControlTable, Kernel, MotorCmd, Shared, StallResponse};
 
 const MS: u32 = 20;
 /// The spring's rate, winding current counts per count of travel.
@@ -42,12 +43,12 @@ impl Hold {
     /// record, the spring on, then torque on.
     fn new(seed: u64, dir: f64, cfg: impl FnOnce(&mut ControlTable)) -> Self {
         let sh = mg90_d::rig(cfg);
-        let goal = sh.table.with(|t| {
+        let goal = sh.table.with_table(|t| {
             let s = &t.config.pos_soft;
             s.pos_min_soft_counts + (s.pos_max_soft_counts - s.pos_min_soft_counts) / 2
         });
         sh.table
-            .with_mut(|t| t.control.lifecycle.goal_position = goal);
+            .with_table_mut(|t| t.control.lifecycle.goal_position = goal);
         let mut h = Self {
             sh,
             k: mg90::kernel(),
@@ -58,7 +59,7 @@ impl Hold {
         };
         h.run(20 * MS);
         h.sh.table
-            .with_mut(|t| t.control.lifecycle.torque_enable = true);
+            .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
         h
     }
 
@@ -83,17 +84,19 @@ impl Hold {
     }
 
     fn code(&self) -> u8 {
-        self.sh.table.with(|t| t.telemetry.state.fault_code)
+        self.sh.table.with_table(|t| t.telemetry.state.fault_code)
     }
 
     fn yielded(&self) -> bool {
         self.sh
             .table
-            .with(|t| t.telemetry.state.limit_flags & flag::YIELD != 0)
+            .with_table(|t| t.telemetry.state.limit_flags & flag::YIELD != 0)
     }
 
     fn i_lim(&self) -> u16 {
-        self.sh.table.with(|t| t.telemetry.estimates.i_lim_counts)
+        self.sh
+            .table
+            .with_table(|t| t.telemetry.estimates.i_lim_counts)
     }
 
     /// The pot's error from the goal as the kernel reads it, counts.
@@ -106,7 +109,7 @@ impl Hold {
         let theta = self
             .sh
             .table
-            .with(|t| t.telemetry.estimates.theta_hat_q16 as f64 / 65536.0);
+            .with_table(|t| t.telemetry.estimates.theta_hat_q16 as f64 / 65536.0);
         (self.goal as f64 - theta).abs()
     }
 
@@ -116,7 +119,7 @@ impl Hold {
 }
 
 fn cfg<T>(sh: &Shared, f: impl FnOnce(&ControlTable) -> T) -> T {
-    sh.table.with(f)
+    sh.table.with_table(f)
 }
 
 /// Under Yield, each way and over three pot-noise seeds: the cap holds the

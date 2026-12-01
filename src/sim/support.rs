@@ -1,15 +1,16 @@
 //! Test-support builders and checkers over the wire images the sim records
-//! (`docs/osc-native-protocol.md` sec 3). Tests read these to assert on decoded
+//! (protocol sec 3). Tests read these to assert on decoded
 //! shape, not raw bytes.
 
-use osc_protocol::crc::osc_crc;
+use crate::WholeTable;
+use osc_protocol::buf::FrameBuf;
+use osc_protocol::crc::checksum as osc_crc;
 use osc_protocol::frame::Header;
-use osc_protocol::reply::FrameBuf;
-use osc_protocol::tel::encode_stream_head;
+use osc_protocol::tel::stream_head;
 use osc_protocol::wire::{self, Id, Inst, Opcode, ResultCode};
-use osc_servo_core::regions::telemetry::tick_flag;
-use osc_servo_core::tel::{Chunks, STREAM_HDR, STREAM_SAMPLES_MAX};
-use osc_servo_core::{ControlTableCell, RegionStorage, RegionStorageRaw, TelemetryTick};
+use osc_servo_abi::table::telemetry::tick_flag;
+use osc_servo_core::tel::{Chunks, STREAM_SAMPLES_MAX};
+use osc_servo_core::{ControlTableCell, TelemetryTick};
 
 use super::WireFrame;
 
@@ -19,8 +20,7 @@ pub fn instruction(id: u8, op: Opcode, flags: u8, payload: &[u8]) -> Vec<u8> {
     let mut b = FrameBuf::<264>::new();
     b.start(Id::new(id), Inst::instruction(op, flags));
     b.payload_mut()[..payload.len()].copy_from_slice(payload);
-    b.finish(payload.len() as u8);
-    b.seal().to_vec()
+    b.finish(payload.len()).unwrap().seal().to_vec()
 }
 
 /// Build and seal a status frame as a servo would put it on the wire - for a
@@ -29,12 +29,11 @@ pub fn status_frame(id: u8, result: ResultCode, data: &[u8]) -> Vec<u8> {
     let mut b = FrameBuf::<264>::new();
     b.start(Id::new(id), Inst::status(result, false));
     b.payload_mut()[..data.len()].copy_from_slice(data);
-    b.finish(data.len() as u8);
-    b.seal().to_vec()
+    b.finish(data.len()).unwrap().seal().to_vec()
 }
 
-/// Assert a recorded frame is well-formed: LEN covers INST + CRC (sec 3.1) and
-/// the trailing CRC matches osc-CRC over the covered span (sec 3.2 -- the leading
+/// Assert a recorded frame is well-formed: LEN covers INST + CRC (protocol sec 3.1) and
+/// the trailing CRC matches osc-CRC over the covered span (protocol sec 3.2 -- the leading
 /// break byte is a no-op).
 pub fn assert_valid(frame: &WireFrame) {
     let b = &frame.bytes;
@@ -110,19 +109,19 @@ pub fn tel_sample(i: u32) -> TelSample {
 /// table's bytes at the chunks' addresses, back to back.
 pub fn tel_row(chunks: Chunks, s: &TelSample, tick: u32) -> Vec<u8> {
     let table = ControlTableCell::new();
-    table.with_mut(|t| {
+    table.with_table_mut(|t| {
         t.telemetry.tick = TelemetryTick {
             sample_tick: tick,
             ..s.tick
         };
         t.telemetry.estimates.vbus_counts = s.vbus_counts;
     });
-    let base = table.region_ptr().cast::<u8>();
+    let base = table.as_ptr().cast::<u8>();
     let mut row = Vec::new();
     for c in chunks.0 {
         for a in c.addr..c.addr + c.len {
             // SAFETY: test-only read of the local table; the chunks a test
-            // arms lie inside it (`Chunks::valid`).
+            // arms lie inside it (`RowCheck::valid`).
             row.push(unsafe { base.add(a as usize).read() });
         }
     }
@@ -144,8 +143,7 @@ pub fn expect_tel_payload(chunks: Chunks, count: u32, seq: usize) -> Vec<u8> {
 pub fn expect_tel_payload_rows(chunks: Chunks, rows: &[TelSample], seq: usize) -> Vec<u8> {
     let a = seq * STREAM_SAMPLES_MAX;
     let b = (a + STREAM_SAMPLES_MAX).min(rows.len());
-    let mut buf = vec![0u8; STREAM_HDR];
-    encode_stream_head(seq as u8, b == rows.len(), a as u16, &mut buf);
+    let mut buf = stream_head(seq as u8, b == rows.len(), a as u16).to_vec();
     for (k, s) in rows[a..b].iter().enumerate() {
         buf.extend(tel_row(chunks, s, (a + k) as u32));
     }

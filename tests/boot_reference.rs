@@ -2,11 +2,12 @@
 //! crest scan lands the rail right behind the pot, `vref_raw` sits outside
 //! the tick block, and no tick writes it.
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d;
 use osc_integration::plant::FakeIo;
 use osc_servo_core::kernel::{DECIM_MED, DECIM_SLOW};
-use osc_servo_core::{ControlTable, Kernel, RegionStorage, Shared};
+use osc_servo_core::{ControlTable, Kernel, Shared};
 
 /// `(addr, width)` of the field the descriptor names `name`.
 fn field(name: &str) -> (usize, usize) {
@@ -53,7 +54,7 @@ fn no_tick_writes_the_boot_reference_reading() {
     let (addr, _) = field("vref_raw");
     let sh = mg90_d::rig(|t| t.control.lifecycle.torque_enable = false);
     let read = |sh: &Shared| {
-        sh.table.with(|t| {
+        sh.table.with_table(|t| {
             // SAFETY: a table address is its byte offset, inside the table.
             unsafe {
                 (&raw const *t)
@@ -64,7 +65,7 @@ fn no_tick_writes_the_boot_reference_reading() {
             }
         })
     };
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         // SAFETY: as `read`.
         unsafe {
             (&raw mut *t)
@@ -81,7 +82,7 @@ fn no_tick_writes_the_boot_reference_reading() {
         tick(&mut k, &sh, &mut p);
         assert_eq!(read(&sh), BOOT, "torque off, tick {n}");
     }
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.goal_position = 2248;
         t.control.lifecycle.torque_enable = true;
     });
@@ -89,5 +90,5 @@ fn no_tick_writes_the_boot_reference_reading() {
         tick(&mut k, &sh, &mut p);
         assert_eq!(read(&sh), BOOT, "driven, tick {n}");
     }
-    assert_eq!(sh.table.with(|t| t.telemetry.common.fault_flags), 0);
+    assert_eq!(sh.table.with_table(|t| t.telemetry.common.fault_flags), 0);
 }

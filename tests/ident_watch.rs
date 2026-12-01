@@ -10,10 +10,10 @@ use osc_integration::sim::{
 };
 use osc_protocol::tel::{Chunk, Chunks, StreamFrame};
 use osc_protocol::wire::{Opcode, ResultCode};
+use osc_servo_abi::table::control::addr::tel::TEL_CHUNK0_ADDR;
+use osc_servo_abi::table::telemetry::addr::tick::{DUTY_TICKS, POS, VDIFF_COUNTS};
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::Frame;
-use osc_servo_core::regions::control::addr::tel::TEL_CHUNK0_ADDR;
-use osc_servo_core::regions::telemetry::addr::tick::{DUTY_TICKS, POS, VDIFF_COUNTS};
 use rstest::rstest;
 
 const ID: u8 = 1;
@@ -48,7 +48,7 @@ fn watch(baud: BaudRate, motion: Motion, rows: u16, k: u64) -> (usize, u16) {
             && inst.result() == Some(ResultCode::Stream)
             && frame_crc_ok(&f)
         {
-            got += StreamFrame::parse(WATCH.row_bytes(), payload).map_or(0, |p| p.rows().count());
+            got += StreamFrame::parse(payload, WATCH.row_bytes()).map_or(0, |p| p.rows().count());
         }
     }
     (got, sim.tel_drops(s))

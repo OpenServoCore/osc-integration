@@ -5,9 +5,10 @@
 //! past the friction level (`position::unloaded`), and a loaded one rests
 //! on the velocity loop's integral, frozen while it is held.
 
+use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d::{self, COUNTS_PER_DEG, CURRENT_COUNTS_PER_A};
-use osc_servo_core::{MotorCmd, RegionStorage};
+use osc_servo_core::MotorCmd;
 
 /// The load as a winding current, counts: 200 mA, under the set's
 /// yield current, so the press verdict never folds the hold.
@@ -41,12 +42,12 @@ fn median(v: &mut [f64]) -> f64 {
 /// then a 30-degree step out and back each way, each goal held `hold_ms`.
 fn holds(load: f64, seed: u64, hold_ms: u32) -> Vec<(i32, Hold)> {
     let sh = mg90_d::rig(|_| {});
-    let center = sh.table.with(|t| {
+    let center = sh.table.with_table(|t| {
         let s = &t.config.pos_soft;
         s.pos_min_soft_counts + (s.pos_max_soft_counts - s.pos_min_soft_counts) / 2
     });
     sh.table
-        .with_mut(|t| t.control.lifecycle.goal_position = center);
+        .with_table_mut(|t| t.control.lifecycle.goal_position = center);
     let mut k = mg90::kernel();
     let mut p: Mg90 = mg90_d::plant(center as f64, seed);
     p.load = load;
@@ -59,7 +60,7 @@ fn holds(load: f64, seed: u64, hold_ms: u32) -> Vec<(i32, Hold)> {
         step(&mut p);
     }
     sh.table
-        .with_mut(|t| t.control.lifecycle.torque_enable = true);
+        .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
     for _ in 0..HOLD_MS * TICKS_PER_MS {
         step(&mut p);
     }
@@ -68,7 +69,7 @@ fn holds(load: f64, seed: u64, hold_ms: u32) -> Vec<(i32, Hold)> {
         .into_iter()
         .map(|goal| {
             sh.table
-                .with_mut(|t| t.control.lifecycle.goal_position = goal);
+                .with_table_mut(|t| t.control.lifecycle.goal_position = goal);
             let (mut errs, mut i) = (Vec::new(), Vec::new());
             let mut braked = 0;
             let ticks = hold_ms * TICKS_PER_MS;
@@ -86,7 +87,7 @@ fn holds(load: f64, seed: u64, hold_ms: u32) -> Vec<(i32, Hold)> {
                 err: median(&mut errs),
                 i_mean: i.iter().sum::<f64>() / i.len() as f64,
                 braked,
-                faults: sh.table.with(|t| t.telemetry.common.fault_flags),
+                faults: sh.table.with_table(|t| t.telemetry.common.fault_flags),
             };
             (goal, h)
         })
@@ -106,7 +107,7 @@ fn rests_in_the_zone(hold_ms: u32) {
     let zone = 2.0
         * mg90_d::rig(|_| {})
             .table
-            .with(|t| t.config.loop_position.pos_deadband_counts) as f64;
+            .with_table(|t| t.config.loop_position.pos_deadband_counts) as f64;
     for seed in 1..=3u64 {
         for load in [-LOAD, LOAD] {
             for (goal, h) in holds(load, seed, hold_ms) {

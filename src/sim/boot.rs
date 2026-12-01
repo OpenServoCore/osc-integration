@@ -29,7 +29,7 @@ pub const UID_LEN: usize = 12;
 const CRC_NS_PER_BYTE: u64 = 3_000;
 /// Write's copy into the page buffer, ~30 HCLK per byte (same source).
 const COPY_NS_PER_BYTE: u64 = 700;
-/// V006 page erase and program, typical (protocol sec 9.4).
+/// V006 page erase and program, typical.
 const ERASE_NS: u64 = 2_500_000;
 const PROGRAM_NS: u64 = 1_500_000;
 /// A META update is an erase and a program (tinyboot-ch32
@@ -145,7 +145,7 @@ impl FakeBoot {
     }
 
     /// MGMT REBOOT into the bootloader stores its rate first (protocol sec
-    /// 9.6).
+    /// 8.6).
     pub fn store_baud(&mut self, rate: BaudRate) {
         if let Some(b) = TbBaud::from_hz(rate.as_hz()) {
             self.meta.baud = b as u8;

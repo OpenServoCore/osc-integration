@@ -21,13 +21,14 @@
 //! carries the boxcar's fast part too, and the speed loop is held to the
 //! bench's reading of it instead.
 
+use osc_integration::WholeTable;
 use std::f64::consts::{PI, TAU};
 
 use osc_integration::mg90::{self, Motor, TAU_E};
 use osc_integration::mg90_d;
 use osc_integration::plant::{FakeIo, FakeMotor, FakeSensors};
 use osc_servo_core::kernel::DECIM_MED;
-use osc_servo_core::{ControlTable, Kernel, KernelTiming, Mode, RegionStorage, TelStream};
+use osc_servo_core::{ControlTable, Kernel, KernelTiming, Mode, TelStream};
 
 /// A burst streams for the whole run.
 struct Burst;
@@ -87,7 +88,7 @@ fn slope_q88(n: u16) -> u16 {
 /// rotor's own drag current alone: the window floor's volts on the rail,
 /// less the plant's Coulomb drag across R, over Ke.
 fn window_open_cps() -> f64 {
-    mg90_d::rig(|_| {}).table.with(|t| {
+    mg90_d::rig(|_| {}).table.with_table(|t| {
         let m = &t.calib.motor;
         let floor =
             t.calib.timing.i_window_min_ticks as f64 / mg90::ARR as f64 * mg90_d::VBUS as f64;
@@ -131,7 +132,7 @@ fn burst(plant: Plant, n: u16, periods: usize, cfg: impl FnOnce(&mut ControlTabl
         p.tau_e = TAU_E;
     }
     sh.table
-        .with_mut(|t| t.control.lifecycle.torque_enable = true);
+        .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
     let mut rows = Rows {
         theta: Vec::new(),
         omega: Vec::new(),
@@ -151,7 +152,7 @@ fn burst(plant: Plant, n: u16, periods: usize, cfg: impl FnOnce(&mut ControlTabl
         if period < SETTLE {
             continue;
         }
-        sh.table.with(|t| {
+        sh.table.with_table(|t| {
             assert_eq!(t.telemetry.common.fault_flags, 0, "a fault under the burst");
             rows.theta
                 .push(t.telemetry.estimates.theta_hat_q16 as f64 / 65536.0);
@@ -420,7 +421,7 @@ struct Gains {
 }
 
 fn rig_gains() -> Gains {
-    mg90_d::rig(|_| {}).table.with(|t| {
+    mg90_d::rig(|_| {}).table.with_table(|t| {
         let c = &t.config;
         Gains {
             kpi: c.loop_current.i_kp_q88 as f64 / 256.0,
@@ -607,7 +608,9 @@ fn move_peaks(seed: u64) -> Vec<f64> {
     });
     let mut k = mg90::kernel();
     let mut p = mg90_d::plant(center as f64, seed);
-    let limit = sh.table.with(|t| t.config.limits.current_limit_counts) as f64;
+    let limit = sh
+        .table
+        .with_table(|t| t.config.limits.current_limit_counts) as f64;
     let tick = |k: &mut Kernel<FakeIo>, p: &mut mg90::Mg90| {
         let f = p.step(k.io.motor.last);
         k.on_scan(f, &sh);
@@ -616,12 +619,12 @@ fn move_peaks(seed: u64) -> Vec<f64> {
         tick(&mut k, &mut p);
     }
     sh.table
-        .with_mut(|t| t.control.lifecycle.torque_enable = true);
+        .with_table_mut(|t| t.control.lifecycle.torque_enable = true);
     let mut peaks = Vec::new();
     for m in 0..12 {
         let goal = MOVE_GOALS[m % 2];
         sh.table
-            .with_mut(|t| t.control.lifecycle.goal_position = goal);
+            .with_table_mut(|t| t.control.lifecycle.goal_position = goal);
         let mut peak = 0.0f64;
         for n in 0..MOVE_TICKS {
             tick(&mut k, &mut p);
@@ -632,7 +635,7 @@ fn move_peaks(seed: u64) -> Vec<f64> {
         peaks.push(peak);
     }
     assert_eq!(
-        sh.table.with(|t| t.telemetry.common.fault_flags),
+        sh.table.with_table(|t| t.telemetry.common.fault_flags),
         0,
         "a fault over the moves"
     );

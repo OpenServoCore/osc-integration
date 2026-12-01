@@ -5,14 +5,12 @@
 
 use osc_integration::sim::{Source, WireFrame, assert_valid, instruction, status};
 use osc_protocol::wire::{Id, Inst, Opcode, ResultCode};
-use osc_servo_core::regions::BURST_BASE_ADDR;
-use osc_servo_core::regions::burst::addr::window::{
+use osc_servo_abi::table::BURST_BASE_ADDR;
+use osc_servo_abi::table::burst::addr::window::{
     BURST_CHANS_ECHO, BURST_FRAME_LEN, BURST_SAMPLES_LEN,
 };
-use osc_servo_core::regions::burst::{
-    PAGE_SAMPLES, PAGES, chans, dir, frame_len, page_span, state,
-};
-use osc_servo_core::regions::control::addr::burst::{
+use osc_servo_abi::table::burst::{PAGE_SAMPLES, PAGES, chans, dir, frame_len, page_span, state};
+use osc_servo_abi::table::control::addr::burst::{
     BURST_ARM, BURST_CHANS, BURST_DUTY_Q15, BURST_PAGE,
 };
 use rstest::rstest;
@@ -59,9 +57,9 @@ fn write_args(addr: u16, data: &[u8]) -> Vec<u8> {
 #[test]
 fn tel_count_write_parks_while_a_shunt_burst_is_armed_or_capturing() {
     use osc_integration::sim::Sim;
+    use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
+    use osc_servo_abi::table::telemetry::addr::tick::POS;
     use osc_servo_core::BaudRate;
-    use osc_servo_core::regions::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
-    use osc_servo_core::regions::telemetry::addr::tick::POS;
     use osc_servo_core::tel::Chunks;
     let row = Chunks::one(POS, 2).to_le_bytes();
     for (st, streams) in [(state::ARMED, 0), (state::CAPTURING, 0), (state::DONE, 1)] {
@@ -287,7 +285,7 @@ fn read_past_the_window_is_limit(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     sim.add_servo(ID5);
 
-    // 253 is one past the frame ceiling (sec 5.1), which is exactly what the
+    // 253 is one past the frame ceiling (protocol sec 4.1), which is exactly what the
     // section geometry is sized against.
     sim.host_send(&instruction(
         ID5,
@@ -320,7 +318,7 @@ fn step_and_arm_commit_in_one_instant(baud_idx: u8) {
         let (inst, _) = status(sole_reply(&sim.run()));
         assert_eq!(inst.result(), Some(ResultCode::Ok));
     }
-    let live = |t: &osc_servo_core::regions::ControlTable| {
+    let live = |t: &osc_servo_abi::table::ControlTable| {
         let b = &t.control.burst;
         (b.burst_duty_q15, b.burst_chans, b.burst_arm)
     };
@@ -330,7 +328,12 @@ fn step_and_arm_commit_in_one_instant(baud_idx: u8) {
         "staged writes stay off the live fields"
     );
 
-    sim.host_send(&instruction(Id::BROADCAST.0, Opcode::Commit, 0, &[]));
+    sim.host_send(&instruction(
+        Id::BROADCAST.as_byte(),
+        Opcode::Commit,
+        0,
+        &[],
+    ));
     let frames = sim.run();
     assert!(servo_frames(&frames).is_empty());
     assert_eq!(sim.servo_table(s, live), (8520, chans::VBUS, 1));

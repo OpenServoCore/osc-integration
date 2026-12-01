@@ -16,7 +16,7 @@ use std::vec::Vec;
 
 use osc_host::engine::{HostBus, Terminal};
 use osc_host::traits::{Deadline, Providers, RxRing, TxWire, UsartBaud};
-use osc_protocol::wire::BaudRate;
+use osc_servo_abi::baud::BaudRate;
 
 use super::core::{Core, Event, TICKS_PER_US, Talker, break_ticks, byte_ticks};
 use super::providers::{BaudState, DeadlineState, RingState};

@@ -4,7 +4,7 @@
 
 use control_table::{Error, FieldDesc, RegisterFile};
 use osc_integration::sim::{BOARD_FILES, BoardFile};
-use osc_servo_core::regions::{CONFIG_BASE_ADDR, CONFIG_REGION_SIZE};
+use osc_servo_abi::table::{CONFIG_BASE_ADDR, CONFIG_REGION_SIZE};
 use osc_servo_core::{ControlTable, ControlTableCell, ProtectionSeed};
 
 /// Writes each run of adjacent writable CONFIG fields back as seeded, one
@@ -31,7 +31,8 @@ fn write_back(board: &BoardFile) -> Result<(), (Vec<&'static str>, Error)> {
     for run in runs {
         let addr = run[0].addr;
         let len: u16 = run.iter().map(|d| d.width).sum();
-        let bytes = t.read(addr, len).expect("in the table").to_vec();
+        let mut bytes = vec![0u8; len as usize];
+        t.read(addr, &mut bytes).expect("in the table");
         t.write(addr, &bytes)
             .map_err(|e| (run.iter().map(|d| d.name).collect(), e))?;
     }

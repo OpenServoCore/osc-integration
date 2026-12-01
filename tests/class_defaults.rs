@@ -2,14 +2,15 @@
 //! nothing identified, nothing saved. The kernel drives the MG90-scale R-L
 //! plant rig on the osc-dev-v006 sense chain (60 mohm, G 14.884).
 
+use osc_integration::WholeTable;
 use osc_integration::plant::{BIAS, FakeIo, RlPlant, TIMING, duty_of, kernel};
 use osc_integration::sim::{
     DEV_V006_DEFAULTS as DEFAULTS, DEV_V006_PROTECTION as PROTECTION, DEV_V006_SENSE as SENSE,
     DEV_V006_SENSE_EXT as SENSE_EXT,
 };
+use osc_servo_abi::table::config::{STALL_TAU_TRIP_OFF, current_counts};
 use osc_servo_core::kernel::phases::loops::faults::{CODE_CONFIG, CODE_NONE};
-use osc_servo_core::regions::config::{STALL_TAU_TRIP_OFF, current_counts};
-use osc_servo_core::{BaudRate, ImageState, Kernel, Mode, ProtectionSeed, RegionStorage, Shared};
+use osc_servo_core::{BaudRate, ImageState, Kernel, Mode, ProtectionSeed, Shared};
 
 /// `limit_flags` bit 5: the cap or the speed ceiling is unset.
 const FLAG_UNSET: u8 = 1 << 5;
@@ -27,7 +28,7 @@ fn virgin() -> Shared {
     sh.table.seed_current_bias(BIAS);
     sh.publish_data_state(ImageState::Defaults, ImageState::Defaults);
     sh.table
-        .with_mut(|t| t.control.lifecycle.mode = Mode::OpenLoop);
+        .with_table_mut(|t| t.control.lifecycle.mode = Mode::OpenLoop);
     sh
 }
 
@@ -44,25 +45,26 @@ fn run(k: &mut Kernel<FakeIo>, sh: &Shared, p: &mut RlPlant, ticks: u32) -> Vec<
 }
 
 fn drive(sh: &Shared, goal: i16) {
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.goal_duty = goal;
         t.control.lifecycle.torque_enable = true;
     });
 }
 
 fn faults(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.common.fault_flags)
+    sh.table.with_table(|t| t.telemetry.common.fault_flags)
 }
 
 fn limit_flags(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.state.limit_flags)
+    sh.table.with_table(|t| t.telemetry.state.limit_flags)
 }
 
 #[test]
 fn virgin_openloop_run_never_collision_trips() {
     let sh = virgin();
     assert_eq!(
-        sh.table.with(|t| t.config.limits.collision_trip_counts),
+        sh.table
+            .with_table(|t| t.config.limits.collision_trip_counts),
         STALL_TAU_TRIP_OFF
     );
     let mut k = kernel();
@@ -77,7 +79,7 @@ fn virgin_openloop_run_never_collision_trips() {
             assert!(r.iter().any(|&(d, _)| d == goal), "goal {goal}: reached");
             assert!((p.pos() - from).abs() > 100, "goal {goal}: moved");
         }
-        let tau_d = sh.table.with(|t| t.telemetry.estimates.tau_d_counts);
+        let tau_d = sh.table.with_table(|t| t.telemetry.estimates.tau_d_counts);
         assert_eq!(tau_d, 0, "goal {goal}");
     }
 }
@@ -87,7 +89,7 @@ fn virgin_openloop_run_never_collision_trips() {
 #[test]
 fn the_dev_v006_boot_seed_is_pinned() {
     let sh = virgin();
-    sh.table.with(|t| {
+    sh.table.with_table(|t| {
         let c = &t.config;
         let (phys, soft) = (&c.pos_phys, &c.pos_soft);
         assert_eq!(
@@ -135,7 +137,7 @@ fn the_dev_v006_boot_seed_is_pinned() {
 #[test]
 fn virgin_servo_cuts_off_at_90_c() {
     let sh = virgin();
-    assert_eq!(sh.table.with(|t| t.config.thermal.cutoff_cc), 9000);
+    assert_eq!(sh.table.with_table(|t| t.config.thermal.cutoff_cc), 9000);
 }
 
 /// No cap is compiled in: a virgin servo's OpenLoop limiter runs under the
@@ -146,7 +148,7 @@ fn virgin_servo_cuts_off_at_90_c() {
 fn virgin_servo_stalls_under_the_board_trip() {
     for goal in [GOAL_64, -GOAL_64] {
         let sh = virgin();
-        let (cap, trip) = sh.table.with(|t| {
+        let (cap, trip) = sh.table.with_table(|t| {
             let l = &t.config.limits;
             (l.current_limit_counts, l.oc_trip_counts as i32)
         });
@@ -161,7 +163,7 @@ fn virgin_servo_stalls_under_the_board_trip() {
         let peak = r.iter().map(|&(_, i)| i.abs()).max().unwrap_or(0);
         assert!(r.iter().any(|&(d, _)| d == goal), "goal {goal}: applied");
         assert!(peak <= trip, "goal {goal}: peak {peak}");
-        let (i_lim, flags) = sh.table.with(|t| {
+        let (i_lim, flags) = sh.table.with_table(|t| {
             (
                 t.telemetry.estimates.i_lim_counts as i32,
                 t.telemetry.state.limit_flags,
@@ -187,14 +189,14 @@ fn virgin_servo_admits_current_mode_once_both_limits_are_written() {
     run(&mut k, &sh, &mut p, 400);
     assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "torque off");
     let enable = |k: &mut Kernel<FakeIo>, p: &mut RlPlant, mode: Mode| {
-        sh.table.with_mut(|t| {
+        sh.table.with_table_mut(|t| {
             t.control.lifecycle.mode = mode;
             t.control.lifecycle.torque_enable = true;
         });
         run(k, &sh, p, 400);
-        let code = sh.table.with(|t| t.telemetry.state.fault_code);
+        let code = sh.table.with_table(|t| t.telemetry.state.fault_code);
         sh.table
-            .with_mut(|t| t.control.lifecycle.torque_enable = false);
+            .with_table_mut(|t| t.control.lifecycle.torque_enable = false);
         run(k, &sh, p, 40);
         code
     };
@@ -203,7 +205,7 @@ fn virgin_servo_admits_current_mode_once_both_limits_are_written() {
     }
     let commit = |f: &dyn Fn(&mut osc_servo_core::ControlTable)| {
         sh.config_commit_begin();
-        sh.table.with_mut(f);
+        sh.table.with_table_mut(f);
         sh.config_commit_end();
     };
     let cap = current_counts(

@@ -13,13 +13,14 @@ use osc_integration::sim::{
     Source, TelCosts, WireFrame, frame_crc_ok, instruction, status,
 };
 use osc_protocol::build;
-use osc_protocol::wire::{Id, Inst, Opcode, ResultCode, STREAM_SAMPLES_MAX};
+use osc_protocol::wire::{Id, Inst, Opcode, ResultCode};
+use osc_servo_abi::table::control::addr::lifecycle::GOAL_VELOCITY;
+use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
+use osc_servo_abi::table::telemetry::addr::{estimates, tick};
+use osc_servo_abi::tel::{RowCheck, STREAM_SAMPLES_MAX};
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::{self, Body, Events, Frame, PHASES, Regime};
 use osc_servo_core::kernel::{self, phase};
-use osc_servo_core::regions::control::addr::lifecycle::GOAL_VELOCITY;
-use osc_servo_core::regions::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
-use osc_servo_core::regions::telemetry::addr::{estimates, tick};
 use osc_servo_core::tel::{Chunk, Chunks};
 use rstest::rstest;
 
@@ -321,7 +322,7 @@ fn reply_bound_covers_turnaround_under_kernel_preemption(
     let n = build::gread_uniform(&mut gread, GOAL_VELOCITY, 4, &[Id::new(ID)]).unwrap();
     let gread = &gread[..n];
     let mut gwrite = [0u8; 8];
-    let mut w = build::GwriteUniform::new(&mut gwrite, GOAL_VELOCITY, 4).unwrap();
+    let mut w = build::GwriteUniformBuilder::new(&mut gwrite, GOAL_VELOCITY, 4).unwrap();
     w.push(Id::new(ID), &[1, 0, 0, 0]).unwrap();
     let n = w.finish().unwrap();
     let gwrite = &gwrite[..n];
@@ -368,7 +369,7 @@ fn exchange(sim: &mut Sim, id: Id, op: Opcode, flags: u8, payload: &[u8]) -> Out
 
 /// The most bus work a chain slot can work through before it is ready,
 /// HCLK ticks: ahead of it the hot loop's GWRITE(HOLD) and COMMIT (protocol
-/// sec 7), each at most a `frame`, then its own GREAD up to the verdict.
+/// sec 4), each at most a `frame`, then its own GREAD up to the verdict.
 /// Every servo on the chain works through the same backlog.
 fn chain_backlog(frame: Frame) -> (u64, u64) {
     let ahead = 2 * budget::frame(frame);
@@ -420,7 +421,10 @@ fn host_waits_for_a_reclaim_behind(frame: Frame) {
     match ev.first() {
         Some(HostEvent::Status { id, inst, .. }) => {
             assert_eq!(*id, ID);
-            assert_eq!(Inst(*inst).result(), Some(ResultCode::PredecessorSilent));
+            assert_eq!(
+                Inst::from_byte(*inst).result(),
+                Some(ResultCode::PredecessorSilent)
+            );
         }
         other => panic!("expected slot 1's status first, got {other:?}"),
     }
@@ -577,7 +581,7 @@ fn tel_rows_hold_one_ticks_values() {
             .map(|n| tel_row(IDENT_RAIL, &tel_sample(n), n))
             .collect();
         for f in &frames {
-            let f = StreamFrame::parse(IDENT_RAIL.row_bytes(), status(f).1).expect("a frame");
+            let f = StreamFrame::parse(status(f).1, IDENT_RAIL.row_bytes()).expect("a frame");
             for (i, row) in f.rows().enumerate() {
                 let n = ticks.iter().position(|t| t == row);
                 assert!(
@@ -726,10 +730,10 @@ fn exchange_at(sim: &mut Sim, at_us: u64, frame: &[u8]) -> u64 {
 /// byte behind the sensor screen, CONFIG's tail and the pad behind the
 /// motor block.
 fn span_runs() -> [(u16, u16); 4] {
+    use osc_servo_abi::table::CALIB_BASE_ADDR;
+    use osc_servo_abi::table::calib::addr::{motor, thermal as calib_thermal};
+    use osc_servo_abi::table::config::addr::{fault_cfg, fusion, thermal};
     use osc_servo_core::kernel::{SPAN_END, SPAN_START};
-    use osc_servo_core::regions::CALIB_BASE_ADDR;
-    use osc_servo_core::regions::calib::addr::{motor, thermal as calib_thermal};
-    use osc_servo_core::regions::config::addr::{fault_cfg, fusion, thermal};
     [
         (SPAN_START, fault_cfg::SENSOR_BAD_COUNT + 1),
         (thermal::CUTOFF_CC, fusion::POT_FAST_COUNTS_PER_A + 2),
@@ -794,7 +798,7 @@ fn config_burst(how: ConfigArm, k: u64) -> (Vec<WireFrame>, u16, KernelStats) {
     );
     let to = match how {
         ConfigArm::Acked => ID,
-        ConfigArm::Silent => Id::BROADCAST.0,
+        ConfigArm::Silent => Id::BROADCAST.as_byte(),
     };
     sim.host_send_at(t + 1, &instruction(to, Opcode::Commit, 0, &[]));
     let frames = sim

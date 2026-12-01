@@ -8,16 +8,13 @@
 use std::sync::Mutex;
 
 use control_table::RegisterFile;
-use osc_protocol::crc::{osc_crc, osc_crc_continue};
+use osc_protocol::crc::{checksum as osc_crc, update as osc_crc_continue};
+use osc_servo_abi::table::{CALIB_BASE_ADDR, CONFIG_BASE_ADDR, PROFILE_BASE_ADDR};
 use osc_servo_core::persist::{
     self, CALIB_IMAGE_LEN, CALIB_IMAGE_VERSION, CALIB_LEN, CONFIG_LEN, HEADER_LEN, IMAGE_LEN,
     IMAGE_VERSION, PROFILE_LEN, Slot, StoreError,
 };
 use osc_servo_core::pos_lut::INTERVALS;
-use osc_servo_core::regions::{
-    CALIB_BASE_ADDR, CALIB_REGION_SIZE, CONFIG_BASE_ADDR, CONFIG_REGION_SIZE, PROFILE_BASE_ADDR,
-    PROFILE_REGION_SIZE,
-};
 use osc_servo_core::{ConfigStore, Shared};
 
 const ERASED: [u8; IMAGE_LEN] = [0xFF; IMAGE_LEN];
@@ -107,28 +104,27 @@ impl RamStore {
         shared.publish_data_state(pick.state, calib_pick.state);
     }
 
-    /// A bench SAVE without the wire (sec 9.4): the live CONFIG, PROFILE and
+    /// A bench SAVE without the wire (protocol sec 8.4): the live CONFIG, PROFILE and
     /// CALIB regions and the position table array land in the store, so the
     /// next boot overlays them back and FACTORY wipes them.
     pub fn save_table(&self, shared: &Shared) {
         let table = &shared.table;
-        let config: &[u8; CONFIG_LEN] =
-            RegisterFile::read(table, CONFIG_BASE_ADDR, CONFIG_REGION_SIZE)
-                .ok()
-                .and_then(|s| s.try_into().ok())
-                .expect("whole CONFIG region");
-        let profile: &[u8; PROFILE_LEN] =
-            RegisterFile::read(table, PROFILE_BASE_ADDR, PROFILE_REGION_SIZE)
-                .ok()
-                .and_then(|s| s.try_into().ok())
-                .expect("whole PROFILE region");
-        let calib: &[u8; CALIB_LEN] = RegisterFile::read(table, CALIB_BASE_ADDR, CALIB_REGION_SIZE)
-            .ok()
-            .and_then(|s| s.try_into().ok())
+        let mut config = [0u8; CONFIG_LEN];
+        let mut profile = [0u8; PROFILE_LEN];
+        let mut calib = [0u8; CALIB_LEN];
+        table
+            .read(CONFIG_BASE_ADDR, &mut config)
+            .expect("whole CONFIG region");
+        table
+            .read(PROFILE_BASE_ADDR, &mut profile)
+            .expect("whole PROFILE region");
+        table
+            .read(CALIB_BASE_ADDR, &mut calib)
             .expect("whole CALIB region");
         shared.with_pos_lut(|k| {
             let lut = k.first_chunk().expect("the host-written points");
-            self.save(config, profile, calib, lut).expect("store save");
+            self.save(&config, &profile, &calib, lut)
+                .expect("store save");
         });
     }
 

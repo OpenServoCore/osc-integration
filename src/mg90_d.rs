@@ -14,9 +14,10 @@
 //! does not have, and its ADC wide-code slots, which compensate codes the
 //! plant's pot never sticks at.
 
+use crate::WholeTable;
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::pos_lut::POINTS;
-use osc_servo_core::{ControlTable, RegionStorage, Shared, StallResponse};
+use osc_servo_core::{ControlTable, Shared, StallResponse};
 
 use crate::mg90::{Contact, Mg90, Motor, stored_r};
 use crate::plant::{lut_live, seed};
@@ -137,8 +138,8 @@ pub const DRAG_FV: f64 = 812.0 / 65536.0;
 /// ([`DRAG_FC`], [`DRAG_FV`]).
 pub fn motor() -> Motor {
     let sh = Shared::new();
-    sh.table.with_mut(set_of_record);
-    let (m, r) = sh.table.with(|t| (t.calib.motor, stored_r(t)));
+    sh.table.with_table_mut(set_of_record);
+    let (m, r) = sh.table.with_table(|t| (t.calib.motor, stored_r(t)));
     Motor {
         vbus: VBUS as f64,
         r,
@@ -188,12 +189,12 @@ pub fn plant(lin: f64, seed: u64) -> Mg90 {
 pub fn rig(cfg: impl FnOnce(&mut ControlTable)) -> Shared {
     let sh = Shared::new();
     seed(&sh);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         set_of_record(t);
         t.calib.timing.i_window_min_ticks = DEV_V006_SENSE.i_window_min_ticks;
         t.calib.timing.v_window_min_ticks = DEV_V006_SENSE.v_window_min_ticks;
     });
-    sh.table.with_mut(cfg);
+    sh.table.with_table_mut(cfg);
     lut_live(&sh, &[0; POINTS]);
     sh
 }

@@ -1,25 +1,25 @@
-//! Coordinated group reads/writes over the osc-native bus (sec 5, 6). Every case
+//! Coordinated group reads/writes over the osc-native bus (protocol sec 4, 5). Every case
 //! drives the REAL `ServoBus` + `osc_servo_core` dispatch through the discrete-event
 //! `Sim` and asserts on the decoded shape of the recorded wire frames. Group
-//! payloads are hand-built per sec 5's tables and cross-checked against the
+//! payloads are hand-built per protocol sec 4's tables and cross-checked against the
 //! `osc_protocol::group` parsers (the layout authority).
 
 use osc_integration::sim::{
     HandlerCost, Sim, Source, WireFrame, assert_valid, instruction, status, status_frame,
 };
 use osc_protocol::wire::{self, Inst, Opcode, ResultCode};
+use osc_servo_abi::table::control::addr::lifecycle::GOAL_VELOCITY;
+use osc_servo_abi::table::identity::addr::common::{FIRMWARE_VERSION, MODEL_NUMBER};
+use osc_servo_abi::table::profile::span_word;
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::Frame;
-use osc_servo_core::regions::control::addr::lifecycle::GOAL_VELOCITY;
-use osc_servo_core::regions::identity::addr::common::{FIRMWARE_VERSION, MODEL_NUMBER};
-use osc_servo_core::regions::profile::span_word;
 use rstest::rstest;
 use rstest_reuse::apply;
 
 mod support;
 use support::{byte_ticks, matrix, sim};
 
-/// A 60 us RESPONSE_DEADLINE works at every baud: sec 6 keys reclaim
+/// A 60 us RESPONSE_DEADLINE works at every baud: protocol sec 5 keys reclaim
 /// off the predecessor's *break* (its trigger -> break lead), and an observed
 /// break suspends the window while the frame plays out. The baud sweep is the
 /// regression for that -- at 1 M a short reply spends ~84 us on the wire, so
@@ -27,11 +27,11 @@ use support::{byte_ticks, matrix, sim};
 /// present-but-slow predecessor.
 const CHAIN_DEADLINE_US: u16 = 60;
 
-/// Broadcast frame ID for group ops (sec 5: the id-list, not the frame ID, selects
+/// Broadcast frame ID for group ops (protocol sec 4: the id-list, not the frame ID, selects
 /// responders).
 const BCAST: u8 = 0xFE;
 
-// --- group payload builders (sec 5 tables, verified against osc_protocol::group) -
+// --- group payload builders (protocol sec 4 tables, verified against osc_protocol::group) -
 
 fn gread_uniform(addr: u16, count: u16, ids: &[u8]) -> Vec<u8> {
     let mut p = Vec::new();
@@ -95,7 +95,7 @@ fn decoded(f: &WireFrame) -> (ResultCode, Vec<u8>) {
     (inst.result().expect("valid result code"), payload.to_vec())
 }
 
-// --- reads (sec 6 status chains) -----------------------------------------------
+// --- reads (protocol sec 5 status chains) --------------------------------------
 
 #[apply(matrix)]
 fn gread_uniform_chains_in_list_order(baud_idx: u8) {
@@ -129,7 +129,7 @@ fn gread_uniform_chains_in_list_order(baud_idx: u8) {
         assert_eq!(result, ResultCode::Ok);
         assert_eq!(payload, m.to_le_bytes(), "each reply carries its own span");
     }
-    // Every inter-reply gap respects reply gap (sec 6/7).
+    // Every inter-reply gap respects reply gap (protocol sec 5/6).
     let reply_gap = support::reply_gap_ticks();
     for w in reps.windows(2) {
         let gap = w[1].at - w[0].end;
@@ -138,7 +138,7 @@ fn gread_uniform_chains_in_list_order(baud_idx: u8) {
 }
 
 /// A slot waiting on its predecessor keeps the predecessor status's frame
-/// end (sec 6): it answers a reply gap after that end, within a few
+/// end (protocol sec 5): it answers a reply gap after that end, within a few
 /// byte-times - never a starve horizon late. Bystander statuses schedule
 /// nothing; a waiting slot's never loses its end.
 #[apply(matrix)]
@@ -240,7 +240,7 @@ fn gread_profile_uniform_chains_gathered_replies(baud_idx: u8) {
         });
     }
 
-    // GREAD + PROFILE uniform: slot byte, then the id-list (sec 5.2).
+    // GREAD + PROFILE uniform: slot byte, then the id-list (protocol sec 4.2).
     sim.host_send(&instruction(
         BCAST,
         Opcode::Gread,
@@ -279,7 +279,7 @@ fn gread_profile_per_target_selects_distinct_slots(baud_idx: u8) {
         t.profile.slots.profile_words[3 * 8] = span_word(FIRMWARE_VERSION, 1);
     });
 
-    // [id, slot]x (sec 5.2).
+    // [id, slot]x (protocol sec 4.2).
     sim.host_send(&instruction(
         BCAST,
         Opcode::Gread,
@@ -409,13 +409,13 @@ fn error_status_keeps_chain_alive(baud_idx: u8) {
     let (res2, data2) = by_id(2);
     assert_eq!(res2, ResultCode::Range, "out-of-range span -> error status");
     assert!(data2.is_empty(), "error status has empty payload");
-    // Slot 2 follows normally -- only silence reclaims (sec 6).
+    // Slot 2 follows normally -- only silence reclaims (protocol sec 5).
     let (res3, data3) = by_id(3);
     assert_eq!(res3, ResultCode::Ok);
     assert_eq!(data3, 0x9999u16.to_le_bytes());
 }
 
-// --- writes (sec 5) ------------------------------------------------------------
+// --- writes (protocol sec 4) ---------------------------------------------------
 
 #[apply(matrix)]
 fn gwrite_hold_commit_is_atomic_fleet_update(baud_idx: u8) {
@@ -505,7 +505,7 @@ fn gwrite_per_target_applies_distinct_entries(baud_idx: u8) {
 
 #[apply(matrix)]
 fn back_to_back_instructions_all_land(baud_idx: u8) {
-    // sec 7: no inter-frame gap is required. Each unicast WRITE is acked before the
+    // protocol sec 6: no inter-frame gap is required. Each unicast WRITE is acked before the
     // next is sent (a plain WRITE's ack shares the half-duplex wire, so the host
     // cannot physically overlap the next frame with the ack); `run` advances the
     // clock past each ack, so the follow-up frame lands right after with no

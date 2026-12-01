@@ -6,6 +6,7 @@
 //! the real overlay path, the kernel runs the plant rig on the table that
 //! left, and SAVE/FACTORY go over the wire.
 
+use osc_integration::WholeTable;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -16,24 +17,25 @@ use osc_integration::plant::{
 use osc_integration::sim::{
     ImageKind, RamStore, Sim, Source, Tear, WireFrame, assert_valid, instruction, status,
 };
-use osc_protocol::table::{
-    STATUS_FLAG_CALIB_DEFAULTS, STATUS_FLAG_CONFIG_DEFAULTS, STATUS_FLAG_UNSAVED, STATUS_FLAGS,
-};
 use osc_protocol::wire::{MgmtOp, Opcode, ResultCode};
+use osc_servo_abi::table::calib::addr::motor::{KE_VPC_Q412, R_Q12, RECIP_KE_Q610};
+use osc_servo_abi::table::calib::addr::pot::{RAW_MAX, RAW_MIN};
+use osc_servo_abi::table::config::addr::limits::CURRENT_LIMIT_COUNTS;
+use osc_servo_abi::table::config::addr::loop_position::SPEED_CEILING_CPS;
+use osc_servo_abi::table::config::addr::loop_velocity::V_KP_Q88;
+use osc_servo_abi::table::control::addr::pos_lut::POS_LUT_CMD;
+use osc_servo_abi::table::telemetry::tick_flag;
+use osc_servo_abi::table::{CALIB_REGION_SIZE, CONFIG_BASE_ADDR, CONFIG_REGION_SIZE};
+use osc_servo_abi::table::{
+    addr::telemetry::common::STATUS_FLAGS,
+    telemetry::{STATUS_FLAG_CALIB_DEFAULTS, STATUS_FLAG_CONFIG_DEFAULTS, STATUS_FLAG_UNSAVED},
+};
 use osc_servo_core::kernel::belt::{KE_UNSET, LIMITS_UNSET};
 use osc_servo_core::kernel::phases::loops::faults::{BIT_CONFIG, CODE_CONFIG, CODE_NONE};
 use osc_servo_core::kernel::{DECIM_MED, phase as kernel_phase};
 use osc_servo_core::persist::Slot;
 use osc_servo_core::pos_lut::cmd;
-use osc_servo_core::regions::calib::addr::motor::{KE_VPC_Q412, R_Q12, RECIP_KE_Q610};
-use osc_servo_core::regions::calib::addr::pot::{RAW_MAX, RAW_MIN};
-use osc_servo_core::regions::config::addr::limits::CURRENT_LIMIT_COUNTS;
-use osc_servo_core::regions::config::addr::loop_position::SPEED_CEILING_CPS;
-use osc_servo_core::regions::config::addr::loop_velocity::V_KP_Q88;
-use osc_servo_core::regions::control::addr::pos_lut::POS_LUT_CMD;
-use osc_servo_core::regions::telemetry::tick_flag;
-use osc_servo_core::regions::{CALIB_REGION_SIZE, CONFIG_BASE_ADDR, CONFIG_REGION_SIZE};
-use osc_servo_core::{ControlTable, Kernel, Mode, MotorCmd, RegionStorage, Shared, TelStream};
+use osc_servo_core::{ControlTable, Kernel, Mode, MotorCmd, Shared, TelStream};
 use osc_servo_core::{ControlTableCell, TelemetryTick};
 use rstest::rstest;
 use rstest_reuse::apply;
@@ -68,7 +70,7 @@ fn boot(store: &RamStore) -> Shared {
 fn boot_on(store: &RamStore, defaults: impl FnOnce(&mut ControlTable)) -> Shared {
     let sh = Shared::new();
     seed(&sh);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.calib.motor.recip_ke_q610 = 0;
         t.calib.motor.ke_vpc_q412 = 0;
         defaults(t);
@@ -79,27 +81,27 @@ fn boot_on(store: &RamStore, defaults: impl FnOnce(&mut ControlTable)) -> Shared
 
 /// The store bits of `status_flags`.
 fn store_bits(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.common.status_flags) & FRESH
+    sh.table.with_table(|t| t.telemetry.common.status_flags) & FRESH
 }
 
 fn refused(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.state.refused_modes)
+    sh.table.with_table(|t| t.telemetry.state.refused_modes)
 }
 
 fn fault(sh: &Shared) -> (u8, u8) {
     sh.table
-        .with(|t| (t.telemetry.common.fault_flags, t.telemetry.state.fault_code))
+        .with_table(|t| (t.telemetry.common.fault_flags, t.telemetry.state.fault_code))
 }
 
 fn set(sh: &Shared, f: impl FnOnce(&mut ControlTable)) {
-    sh.table.with_mut(f);
+    sh.table.with_table_mut(f);
 }
 
 /// A committed CONFIG/CALIB write, as the dispatcher lands one: the kernel
 /// takes it at its next medium period.
 fn commit(sh: &Shared, f: impl FnOnce(&mut ControlTable)) {
     sh.config_commit_begin();
-    sh.table.with_mut(f);
+    sh.table.with_table_mut(f);
     sh.config_commit_end();
 }
 
@@ -246,7 +248,7 @@ fn calib_reset_under_saved_gains_refuses_velocity() {
     let sh = boot(store);
     assert_eq!(store_bits(&sh), CALIB_DEFAULTS);
     // the saved gains did load: this is the live-gains + no-Ke runaway
-    assert_eq!(sh.table.with(|t| t.config.loop_velocity.v_kp_q88), 64);
+    assert_eq!(sh.table.with_table(|t| t.config.loop_velocity.v_kp_q88), 64);
 
     let mut rig = Rig::new();
     rig.run(&sh, 200);
@@ -258,13 +260,11 @@ fn calib_reset_under_saved_gains_refuses_velocity() {
 
 /// The CONFIG and CALIB bytes a boot left.
 fn stored_regions(sh: &Shared) -> Vec<u8> {
-    RegisterFile::read(
-        &sh.table,
-        CONFIG_BASE_ADDR,
-        CONFIG_REGION_SIZE + CALIB_REGION_SIZE,
-    )
-    .expect("CONFIG and CALIB are contiguous")
-    .to_vec()
+    let mut bytes = vec![0u8; (CONFIG_REGION_SIZE + CALIB_REGION_SIZE) as usize];
+    sh.table
+        .read(CONFIG_BASE_ADDR, &mut bytes)
+        .expect("CONFIG and CALIB are contiguous");
+    bytes
 }
 
 /// An image of another layout boots exactly as a blank one: the same
@@ -434,7 +434,7 @@ fn corrupt_config_boots_on_defaults_and_runs_openloop() {
 fn rig_limits() -> (u16, u16) {
     let sh = Shared::new();
     seed(&sh);
-    sh.table.with(|t| {
+    sh.table.with_table(|t| {
         (
             t.config.limits.current_limit_counts,
             t.config.loop_position.speed_ceiling_cps,
@@ -569,7 +569,7 @@ struct RecTel(Rc<RefCell<Vec<TelemetryTick>>>, *const ControlTableCell);
 impl TelStream for RecTel {
     fn on_publish(&mut self, _: impl FnOnce() -> bool) {
         // SAFETY: the test's table outlives the kernel that owns this.
-        let t = unsafe { (*self.1).with(|t| t.telemetry.tick) };
+        let t = unsafe { (*self.1).with_table(|t| t.telemetry.tick) };
         self.0.borrow_mut().push(t);
     }
 }
@@ -837,8 +837,8 @@ fn live_gain_edit_keeps_the_running_loop_and_the_reenable_runs() {
 }
 
 /// A power cut between the CONFIG and CALIB images of one SAVE boots the
-/// new CONFIG beside the old CALIB with no store bit set (protocol sec 5.7,
-/// the torn SAVE). The SAVE never acked `ok`, so the host knows it did
+/// new CONFIG beside the old CALIB with no store bit set (the
+/// torn SAVE). The SAVE never acked `ok`, so the host knows it did
 /// not finish, and its check against its set names the mixed fields.
 #[apply(matrix)]
 fn torn_save_boots_the_new_config_beside_the_old_calib_unflagged(baud_idx: u8) {
@@ -894,7 +894,7 @@ fn only_the_validator_refuses_closed_loop_whatever_the_store_held() {
 
     for (case, store) in cases {
         let sh = boot(store);
-        let ke_loaded = sh.table.with(|t| t.calib.motor.recip_ke_q610 != 0);
+        let ke_loaded = sh.table.with_table(|t| t.calib.motor.recip_ke_q610 != 0);
         if !ke_loaded {
             let mut rig = Rig::new();
             rig.run(&sh, 200);

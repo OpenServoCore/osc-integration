@@ -3,15 +3,16 @@
 //! winding current the limiter never sees directly, only through the shunt
 //! window one tick late.
 
+use osc_integration::WholeTable;
 use osc_integration::plant::{
     FakeIo, RL_R_Q12, RL_VBUS, RlPlant, TIMING, duty_of, kernel, last_cmd, rl_motor, seed,
 };
+use osc_servo_abi::table::config::ms_ticks;
+use osc_servo_abi::table::control::addr::lifecycle::STALL_PERMIT;
 use osc_servo_core::estimator::window::floor_duty;
 use osc_servo_core::kernel::phases::loops::duty_limit::UP_Q15;
 use osc_servo_core::kernel::phases::loops::faults::{BIT_OVER_CURRENT, BIT_STALL, CODE_STALL};
-use osc_servo_core::regions::config::ms_ticks;
-use osc_servo_core::regions::control::addr::lifecycle::STALL_PERMIT;
-use osc_servo_core::{Kernel, Mode, MotorCmd, RegionStorage, Shared, StallResponse};
+use osc_servo_core::{Kernel, Mode, MotorCmd, Shared, StallResponse};
 
 const LIM: u16 = 280;
 /// 160 of ARR 1200: the window floor is 13.3% duty.
@@ -40,7 +41,7 @@ const LOW_L_OC_TRIP: u16 = 2000;
 fn rig(lim: u16) -> Shared {
     let sh = Shared::new();
     seed(&sh);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.calib.timing.i_window_min_ticks = I_FLOOR_TICKS;
         t.calib.timing.v_window_min_ticks = I_FLOOR_TICKS;
         t.config.limits.current_limit_counts = lim;
@@ -64,7 +65,7 @@ fn rig(lim: u16) -> Shared {
 /// folded under the 280 limit.
 fn stall_rig(response: StallResponse) -> Shared {
     let sh = rig(LIM);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         let l = &mut t.config.limits;
         l.stall_response = response;
         l.stall_time_ticks = ms_ticks(STALL_MS);
@@ -95,7 +96,7 @@ fn run(k: &mut Kernel<FakeIo>, sh: &Shared, p: &mut RlPlant, ticks: u32) -> Vec<
 fn start(sh: &Shared, p: &mut RlPlant, goal: i16) -> Kernel<FakeIo> {
     let mut k = kernel();
     run(&mut k, sh, p, 400);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.control.lifecycle.goal_duty = goal;
         t.control.lifecycle.torque_enable = true;
     });
@@ -112,7 +113,7 @@ fn mean(r: &[(i16, i32)]) -> i32 {
 }
 
 fn faults(sh: &Shared) -> u8 {
-    sh.table.with(|t| t.telemetry.common.fault_flags)
+    sh.table.with_table(|t| t.telemetry.common.fault_flags)
 }
 
 /// The rig's steady winding current at `duty` with the rotor held.
@@ -147,12 +148,12 @@ fn assert_blind_band_caps(r: &[(i16, i32)], lim: u16, what: &str) {
 /// A committed `stall_permit = 1`, as the dispatcher applies it.
 fn write_permit(sh: &Shared) {
     sh.table
-        .with_mut(|t| t.control.lifecycle.stall_permit = true);
+        .with_table_mut(|t| t.control.lifecycle.stall_permit = true);
     sh.permit_after_commit(STALL_PERMIT, 1);
 }
 
 fn i_lim(sh: &Shared) -> u16 {
-    sh.table.with(|t| t.telemetry.estimates.i_lim_counts)
+    sh.table.with_table(|t| t.telemetry.estimates.i_lim_counts)
 }
 
 /// Mid-travel locked rotor at `goal` until the stall timer `acted`, which
@@ -266,7 +267,7 @@ fn openloop_reversal_restarts_from_the_floor() {
     // up to a CONTROL phase: `start` ran the one before
     run(&mut k, &sh, &mut p, 2_000 - 1);
     sh.table
-        .with_mut(|t| t.control.lifecycle.goal_duty = -GOAL_64);
+        .with_table_mut(|t| t.control.lifecycle.goal_duty = -GOAL_64);
     // the CONTROL tick that lands the goal writes the one before it
     assert!(run(&mut k, &sh, &mut p, 1)[0].0 > 0);
     let r = run(&mut k, &sh, &mut p, 400);
@@ -339,7 +340,10 @@ fn openloop_stall_faults_on_the_boot_response() {
         let sh = stall_rig(StallResponse::Fault);
         let (k, _) = locked_stall(&sh, goal, |sh| faults(sh) != 0);
         assert_eq!(faults(&sh), BIT_STALL, "goal {goal}");
-        assert_eq!(sh.table.with(|t| t.telemetry.state.fault_code), CODE_STALL);
+        assert_eq!(
+            sh.table.with_table(|t| t.telemetry.state.fault_code),
+            CODE_STALL
+        );
         assert!(matches!(last_cmd(&k), MotorCmd::Disabled), "goal {goal}");
     }
 }
@@ -351,11 +355,12 @@ fn openloop_slew_never_counts_as_a_stall() {
     for (cruise, goal, from) in [(3932, GOAL_64, 300), (-3932, -GOAL_64, 3800)] {
         let sh = stall_rig(StallResponse::Fault);
         sh.table
-            .with_mut(|t| t.config.limits.stall_time_ticks = ms_ticks(1));
+            .with_table_mut(|t| t.config.limits.stall_time_ticks = ms_ticks(1));
         let mut p = RlPlant::new(from);
         let mut k = start(&sh, &mut p, cruise);
         run(&mut k, &sh, &mut p, 2_000);
-        sh.table.with_mut(|t| t.control.lifecycle.goal_duty = goal);
+        sh.table
+            .with_table_mut(|t| t.control.lifecycle.goal_duty = goal);
         let mut r = Vec::new();
         while (300..=3800).contains(&p.pos()) && r.len() < 40_000 {
             r.extend(run(&mut k, &sh, &mut p, 1));
@@ -447,7 +452,7 @@ fn yield_fold_reaches_the_blind_band() {
 fn virgin_blind_band_passes_to_the_window_floor() {
     for goal in [GOAL_64, -GOAL_64] {
         let sh = rig(BLIND_LIM);
-        sh.table.with_mut(|t| t.calib.motor.r_q12 = 0);
+        sh.table.with_table_mut(|t| t.calib.motor.r_q12 = 0);
         let mut p = RlPlant::new(MID);
         p.locked = true;
         let mut k = start(&sh, &mut p, goal);
@@ -467,7 +472,7 @@ fn virgin_blind_band_passes_to_the_window_floor() {
 fn window_floor_is_published_as_the_limiter_uses_it() {
     for ticks in [I_FLOOR_TICKS, 240] {
         let sh = rig(BLIND_LIM);
-        sh.table.with_mut(|t| {
+        sh.table.with_table_mut(|t| {
             t.calib.timing.i_window_min_ticks = ticks;
             t.calib.motor.r_q12 = 0;
         });
@@ -475,7 +480,7 @@ fn window_floor_is_published_as_the_limiter_uses_it() {
         p.locked = true;
         let mut k = start(&sh, &mut p, GOAL_64);
         let r = run(&mut k, &sh, &mut p, 4_000);
-        let published = sh.table.with(|t| t.telemetry.refs.window_floor_q15);
+        let published = sh.table.with_table(|t| t.telemetry.refs.window_floor_q15);
         let what = format!("{ticks} ticks");
         assert_eq!(
             published,
@@ -494,12 +499,12 @@ fn window_floor_is_published_as_the_limiter_uses_it() {
 #[test]
 fn window_v_floor_is_published_beside_the_current_floor() {
     let sh = rig(LIM);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.calib.timing.i_window_min_ticks = 64;
         t.calib.timing.v_window_min_ticks = 160;
     });
     let floors = || {
-        sh.table.with(|t| {
+        sh.table.with_table(|t| {
             (
                 t.telemetry.refs.window_floor_q15,
                 t.telemetry.refs.window_v_floor_q15,
@@ -516,7 +521,7 @@ fn window_v_floor_is_published_beside_the_current_floor() {
 /// `low_l` load's ON current.
 fn low_l_rig(lim: u16, floor_ticks: u16) -> Shared {
     let sh = rig(lim);
-    sh.table.with_mut(|t| {
+    sh.table.with_table_mut(|t| {
         t.calib.timing.i_window_min_ticks = floor_ticks;
         t.config.limits.oc_trip_counts = LOW_L_OC_TRIP;
     });
