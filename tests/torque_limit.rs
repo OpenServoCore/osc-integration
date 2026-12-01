@@ -7,8 +7,8 @@ use osc_integration::WholeTable;
 use osc_integration::plant::{
     FakeIo, RL_R_Q12, RL_VBUS, RlPlant, TIMING, duty_of, kernel, last_cmd, rl_motor, seed,
 };
-use osc_servo_abi::table::config::ms_ticks;
 use osc_servo_abi::table::control::addr::lifecycle::STALL_PERMIT;
+use osc_servo_abi::units::ms_ticks;
 use osc_servo_core::estimator::window::floor_duty;
 use osc_servo_core::kernel::phases::loops::duty_limit::UP_Q15;
 use osc_servo_core::kernel::phases::loops::faults::{BIT_OVER_CURRENT, BIT_STALL, CODE_STALL};

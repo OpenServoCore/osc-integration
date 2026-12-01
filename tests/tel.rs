@@ -22,7 +22,7 @@ use osc_integration::sim::{
 };
 use osc_protocol::tel::STREAM_FLAG_LAST;
 use osc_protocol::tel::StreamFrame;
-use osc_protocol::wire::{Inst, Opcode, RESCUE_PULSE_MIN_US, ResultCode};
+use osc_protocol::wire::{Inst, Opcode, ResultCode};
 use osc_servo_abi::table::control::addr::lifecycle::GOAL_DUTY;
 use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
 use osc_servo_abi::table::telemetry::addr::{estimates, tick};
@@ -30,6 +30,7 @@ use osc_servo_abi::table::telemetry::tick_flag;
 use osc_servo_core::BaudRate;
 use osc_servo_core::TelemetryTick;
 use osc_servo_core::tel::{Chunk, Chunks, STREAM_HDR};
+use osc_servo_drivers::bus::RESCUE_LOW_US;
 
 mod support;
 
@@ -505,7 +506,7 @@ fn burst_never_reads_as_a_rescue_pulse() {
     assert_eq!(burst.len(), 3, "{frames:#?}");
     // The two full frames outlast the window plus a sample period.
     for f in &burst[..2] {
-        assert!(f.end - f.at > (RESCUE_PULSE_MIN_US as u64 + 50) * 48);
+        assert!(f.end - f.at > (RESCUE_LOW_US as u64 + 50) * 48);
     }
 
     // Still at 3M: a ping answers at the operational rate.

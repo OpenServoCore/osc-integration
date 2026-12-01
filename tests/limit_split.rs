@@ -8,7 +8,7 @@
 
 use osc_integration::WholeTable;
 use osc_integration::plant::{FakeIo, RL_VBUS, RlPlant, duty_of, kernel, rl_motor, seed};
-use osc_servo_abi::table::config::ms_ticks;
+use osc_servo_abi::units::ms_ticks;
 use osc_servo_core::kernel::phases::loops::limits::flag;
 use osc_servo_core::{Kernel, Mode, Shared, StallResponse};
 

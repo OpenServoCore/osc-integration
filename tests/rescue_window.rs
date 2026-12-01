@@ -259,7 +259,8 @@ fn host_rescue_hold_switches_the_servo() {
             sim.set_line_sample_phase(phase);
             sim.idle(1_000);
             let start = sim.now_us() * T;
-            sim.host_submit(osc_host::engine::Command::Rescue).unwrap();
+            sim.host_submit(osc_adapter_link::request::Command::Rescue)
+                .unwrap();
             sim.run();
             let d = sim.rescue_declarations(s).first().map(|&t| t - start);
             assert!(

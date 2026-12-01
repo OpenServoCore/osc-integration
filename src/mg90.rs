@@ -15,7 +15,7 @@
 //! that width, the bands the kernel scales it back up by.
 
 use crate::WholeTable;
-use osc_servo_abi::table::config::ms_ticks;
+use osc_servo_abi::units::ms_ticks;
 use osc_servo_core::estimator::thermal::{ALPHA_Q26, NtcCfg, R_REF_CC, ntc_cc};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::pos_lut::{GRID, POINTS};

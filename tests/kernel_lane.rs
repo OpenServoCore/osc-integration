@@ -7,7 +7,8 @@
 //! Pins run at budget; a red pin is a design finding, never a looser
 //! threshold.
 
-use osc_host::engine::{CHAIN_READY_LAG_US, Command, Outcome};
+use osc_adapter_link::request::{Command, Outcome};
+use osc_host::engine::CHAIN_READY_LAG_US;
 use osc_integration::sim::{
     HandlerCost, HostEvent, KernelEvents, KernelLane, KernelLevel, KernelStats, Motion, Sim,
     Source, TelCosts, WireFrame, frame_crc_ok, instruction, status,

@@ -8,7 +8,7 @@
 
 use crate::WholeTable;
 use crate::sim::DEV_V006_SENSE;
-use osc_servo_abi::table::config::ms_ticks;
+use osc_servo_abi::units::ms_ticks;
 use osc_servo_core::estimator::bemf::{self, RECIP_ARR_SHIFT};
 use osc_servo_core::estimator::{pot_current, window};
 use osc_servo_core::kernel::DECIM_MED;

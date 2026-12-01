@@ -285,7 +285,7 @@ impl Sim {
     /// Submit one command to the attached engine (panics if none).
     pub fn host_submit(
         &mut self,
-        cmd: osc_host::engine::Command<'_>,
+        cmd: osc_adapter_link::request::Command<'_>,
     ) -> Result<(), osc_host::engine::SubmitError> {
         let r = self.host.as_mut().expect("host attached").bus.submit(cmd);
         self.host_pump();
@@ -315,9 +315,9 @@ impl Sim {
         self.link = Some(LinkRig {
             // Stands in for a LinkE: queued adapter requests go unserved.
             server: osc_host::link::LinkServer::new(
-                osc_host::link::record::FEATURE_RAILS
-                    | osc_host::link::record::FEATURE_ADAPTER_IAP
-                    | osc_host::link::record::FEATURE_TINYBOOT,
+                osc_adapter_link::record::FEATURE_RAILS
+                    | osc_adapter_link::record::FEATURE_ADAPTER_IAP
+                    | osc_adapter_link::record::FEATURE_TINYBOOT,
             ),
             out: RecordLog(Vec::new()),
         });

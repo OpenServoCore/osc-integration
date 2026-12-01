@@ -8,7 +8,8 @@ use osc_integration::sim::{
     DEV_V006_DEFAULTS as DEFAULTS, DEV_V006_PROTECTION as PROTECTION, DEV_V006_SENSE as SENSE,
     DEV_V006_SENSE_EXT as SENSE_EXT,
 };
-use osc_servo_abi::table::config::{STALL_TAU_TRIP_OFF, current_counts};
+use osc_servo_abi::table::config::STALL_TAU_TRIP_OFF;
+use osc_servo_abi::units::{ShuntChain, current_counts};
 use osc_servo_core::kernel::phases::loops::faults::{CODE_CONFIG, CODE_NONE};
 use osc_servo_core::{BaudRate, ImageState, Kernel, Mode, ProtectionSeed, Shared};
 
@@ -208,12 +209,12 @@ fn virgin_servo_admits_current_mode_once_both_limits_are_written() {
         sh.table.with_table_mut(f);
         sh.config_commit_end();
     };
-    let cap = current_counts(
-        500,
-        SENSE.shunt_r_mohm,
-        SENSE.shunt_gain_milli,
-        SENSE.vdd_mv,
-    );
+    let shunt = ShuntChain {
+        shunt_r_mohm: SENSE.shunt_r_mohm,
+        gain_milli: SENSE.shunt_gain_milli,
+        vdd_mv: SENSE.vdd_mv,
+    };
+    let cap = current_counts(500, &shunt);
     commit(&|t| t.config.limits.current_limit_counts = cap);
     run(&mut k, &sh, &mut p, 40);
     assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "the cap alone");

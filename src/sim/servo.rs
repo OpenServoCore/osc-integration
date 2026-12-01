@@ -50,11 +50,13 @@ pub struct BoardFile {
 
 /// `DEV_V006_RAIL_FLOOR_MV` through the terminal divider, as the image's
 /// `Precomputed` hands it the kernel.
-pub const DEV_V006_RAIL_FLOOR_COUNTS: u16 = osc_servo_abi::table::config::vmotor_counts(
+pub const DEV_V006_RAIL_FLOOR_COUNTS: u16 = osc_servo_abi::units::vmotor_counts(
     DEV_V006_RAIL_FLOOR_MV,
-    DEV_V006_SENSE.vmotor_div_top_ohm as u32,
-    DEV_V006_SENSE.vmotor_div_bot_ohm as u32,
-    DEV_V006_SENSE.vdd_mv,
+    &osc_servo_abi::units::DividerTap {
+        top_ohm: DEV_V006_SENSE.vmotor_div_top_ohm as u32,
+        bot_ohm: DEV_V006_SENSE.vmotor_div_bot_ohm as u32,
+        vdd_mv: DEV_V006_SENSE.vdd_mv,
+    },
 );
 
 pub struct SimServo {
