@@ -19,7 +19,7 @@ const SETTLE_WORDS: usize = 24;
 fn board_file() -> String {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../boards/osc-dev-v006/board.toml"
+        "/boards/osc-dev-v006/board.toml"
     );
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {path}: {e}"))
 }

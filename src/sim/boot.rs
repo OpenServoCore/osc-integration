@@ -25,7 +25,7 @@ pub const UID_LEN: usize = 12;
 // Device time from a request's last byte to its reply's first, V006
 // typical. Every frame has its CRC checked or computed.
 /// tinyboot-protocol `crc16`, bitwise: ~140 HCLK per byte at 48 MHz (the
-/// fetch-model estimate client/src/boot.rs sizes its windows from).
+/// fetch-model estimate osc-client's src/boot.rs sizes its windows from).
 const CRC_NS_PER_BYTE: u64 = 3_000;
 /// Write's copy into the page buffer, ~30 HCLK per byte (same source).
 const COPY_NS_PER_BYTE: u64 = 700;

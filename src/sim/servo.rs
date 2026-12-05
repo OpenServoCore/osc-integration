@@ -43,7 +43,7 @@ include!(concat!(env!("OUT_DIR"), "/board_files.rs"));
 /// A servo board file as the sim seeds it.
 #[derive(Copy, Clone)]
 pub struct BoardFile {
-    /// The board's directory under `firmware/boards`.
+    /// The board's directory under `boards`.
     pub name: &'static str,
     pub sense: CalibSense,
     pub defaults: ConfigDefaults,
