@@ -81,7 +81,7 @@ fn a_pause_counts_toward_the_time_guard() {
 
 /// A costly `on_break` body defers the framer deadlines past the whole frame:
 /// every byte is already ringed (DMA is CPU-independent) when the pended wake
-/// finally lands, so the exchange completes correctly -- just late. Occupancy
+/// finally lands, so the exchange completes correctly - just late. Occupancy
 /// stretches reply latency; it must never lose an isolated frame.
 #[test]
 fn handler_cost_defers_delivery_without_loss() {
@@ -127,7 +127,7 @@ fn handler_cost_defers_delivery_without_loss() {
 
 /// Break wakes landing while a body runs pend as ONE flag, not a queue:
 /// three wire breaks against a 500 us body deliver exactly two `on_break`
-/// invocations (the live one, then one coalesced pend) -- the silicon
+/// invocations (the live one, then one coalesced pend) - the silicon
 /// behavior behind the zero-gap frame loss, whatever the detector (the
 /// pend flag is one bit).
 #[test]

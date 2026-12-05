@@ -1,6 +1,6 @@
 //! Framing faults and recovery (protocol sec 3.2, sec 3.3,
 //! sec 8.1). These document the break-framed convergence story: a corrupted
-//! frame is lost to its CRC, and the next break re-anchors cleanly -- anchor
+//! frame is lost to its CRC, and the next break re-anchors cleanly - anchor
 //! parity is irrelevant (the self-aligning feed). Plain assertions on the
 //! observed diagnostics counters.
 
@@ -34,7 +34,7 @@ fn sole_reply(frames: &[WireFrame]) -> &WireFrame {
     replies[0]
 }
 
-/// A WRITE of a 4-byte goal_velocity -- payload 6 B (even, no pad), footprint
+/// A WRITE of a 4-byte goal_velocity - payload 6 B (even, no pad), footprint
 /// 12 B: a comfortably long frame to time a mid-flight garble against.
 fn write_gv(id: u8, val: i32) -> Vec<u8> {
     let a = GOAL_VELOCITY.to_le_bytes();
@@ -49,13 +49,13 @@ fn midframe_garble_costs_one_frame() {
 
     // Frame A: one stray ring byte injected inside its wire window. The
     // stray byte fills A's span one byte early, so A's CRC covers a
-    // shifted window and fails -- A dies by DATA (the fault contract: the
+    // shifted window and fails - A dies by DATA (the fault contract: the
     // garble's FE is only a wake). No ack, not applied.
     sim.host_send_at(0, &write_gv(ID5, 0x0A0A0A0A));
     sim.inject_garble_at(50, 0xAA);
 
     // Frame B: the stray byte advanced the ring by one, so B anchors at ODD
-    // parity -- irrelevant (the self-aligning feed): B validates, applies,
+    // parity - irrelevant (the self-aligning feed): B validates, applies,
     // and acks. Convergence costs exactly the one garbled frame.
     sim.host_send_at(1000, &write_gv(ID5, 0x0B0B0B0B));
 
@@ -68,7 +68,7 @@ fn midframe_garble_costs_one_frame() {
         0x0B0B0B0B,
         "B applied despite the odd anchor"
     );
-    // A dies exactly once at layer 1 -- by CRC or by starve; the contract
+    // A dies exactly once at layer 1 - by CRC or by starve; the contract
     // is the sum, as elsewhere in this suite.
     let d = sim.servo_diag(s);
     assert_eq!(d.framing_drop_count + d.crc_fail_count, 1);
@@ -80,7 +80,7 @@ fn lone_garble_costs_nothing(baud_idx: u8) {
     let s = sim.add_servo(ID5);
 
     // A lone garble byte on an idle bus advances the ring by one -> the next
-    // frame anchors at odd parity -- irrelevant: answered normally.
+    // frame anchors at odd parity - irrelevant: answered normally.
     sim.inject_garble_at(10, 0xAA);
     sim.host_send_at(100, &instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
@@ -171,7 +171,7 @@ fn break_preempts_partial_frame(baud_idx: u8) {
     assert_eq!(inst.result(), Some(ResultCode::Ok));
     // The partial dies exactly once at layer 1. The resolver classifies it
     // through the CRC gate (the ping's bytes fill the partial's footprint
-    // window and the mixed span fails) rather than by FE position -- either
+    // window and the mixed span fails) rather than by FE position - either
     // counter is one honest event; the contract is the sum.
     let d = sim.servo_diag(s);
     assert_eq!(d.framing_drop_count + d.crc_fail_count, 1);
@@ -200,7 +200,7 @@ fn corrupt_crc_tail_cancels_front_loaded_read(baud_idx: u8) {
     assert_eq!(d.crc_fail_count, 1, "the wire-CRC check failed");
     assert_eq!(d.framing_drop_count, 0);
 
-    // The next read is answered -- the pending frame was cleanly dropped.
+    // The next read is answered - the pending frame was cleanly dropped.
     sim.host_send_at(1000, &instruction(ID5, Opcode::Read, 0, &[0, 0, 4, 0]));
     let frames = sim.run();
     let (inst, _) = status(sole_reply(&frames));
@@ -215,7 +215,7 @@ fn break_after_covered_cancels_front_loaded_read() {
     // A READ is front-loaded at covered-complete (~86 us, two byte-times
     // before the packet-end estimate) and CRC-verified at its end (~106 us).
     // A fresh break dropped into that window preempts the frame and must
-    // cancel the staged reply -- no phantom read reply.
+    // cancel the staged reply - no phantom read reply.
     sim.host_send_at(0, &instruction(ID5, Opcode::Read, 0, &[0, 0, 4, 0]));
     sim.inject_break_at(95); // a stray break dropped into the read's window
 
@@ -225,7 +225,7 @@ fn break_after_covered_cancels_front_loaded_read() {
         "the cancelled read never replies: {frames:#?}"
     );
     // The injected mid-frame break shifts every byte after it, so the
-    // resolver sees a corrupt frame (CRC gate), not a positional preempt --
+    // resolver sees a corrupt frame (CRC gate), not a positional preempt -
     // one honest layer-1 count either way.
     let d = sim.servo_diag(s);
     assert!(
@@ -330,9 +330,9 @@ fn break_preempts_pending_write_then_recovers() {
 #[apply(matrix)]
 fn latched_refires_mid_frame_never_kill_the_trusted_stream(baud_idx: u8) {
     // The fault contract's regression pin (bench: hot GWRITE+COMMIT+GREAD
-    // chains fell 95% -> 80%): spurious break wakes -- coalesced or lagged
+    // chains fell 95% -> 80%): spurious break wakes - coalesced or lagged
     // services; on the FE-era wake, latched-flag re-fires after NOREPLY
-    // frames -- land mid-frame while trusted traffic streams. Those wakes
+    // frames - land mid-frame while trusted traffic streams. Those wakes
     // carry no position and no time; two of them during one frame's flight
     // must cost NOTHING. (The deleted wire-fault fence recorded service-time
     // cursors and killed the live frame here.)
@@ -357,7 +357,7 @@ fn latched_refires_mid_frame_never_kill_the_trusted_stream(baud_idx: u8) {
         let at = 1000 + k * 5000;
         sim.host_send_at(at, &write_gv(ID5, 0x0C0C0C0C + k as i32));
         // Two re-fires inside the frame's wire window: one early (header
-        // region), one late (interior) -- the old fence needed exactly two
+        // region), one late (interior) - the old fence needed exactly two
         // progressing services to plant mid-frame and kill.
         sim.inject_wake_refire_at(at + 2 * bt_us, s);
         sim.inject_wake_refire_at(at + 6 * bt_us, s);
@@ -383,13 +383,13 @@ fn foreign_baud_garbage_recovers_within_the_data_bound() {
     // Foreign-baud recovery, specified to the fault contract (osc-native
     // protocol sec 3.4): a probe at a foreign baud rings FE-dense garble, and a
     // phantom header inside it (garbage LEN) claims interior. Instructions
-    // following at the servo's own baud feed that interior -- and since an
+    // following at the servo's own baud feed that interior - and since an
     // FE carries no position, NOTHING may kill the phantom by fault evidence
     // (a fence built on service-time cursors killed live frames under burst
     // load). The guarantee is data-bounded recovery instead: the phantom
     // dies by footprint-fill CRC or by the starve horizon (64 byte-times of
     // ring silence), the hunt then resolves the swallowed instruction from
-    // ring data, and -- the property that must stay dead -- the lateness
+    // ring data, and - the property that must stay dead - the lateness
     // NEVER becomes a steady state: every subsequent exchange is answered
     // off its own frame.
     const TICKS_PER_US: u64 = 48;
@@ -411,7 +411,7 @@ fn foreign_baud_garbage_recovers_within_the_data_bound() {
         .iter()
         .filter(|f| matches!(f.from, Source::Servo(_)))
         .find(|f| f.at > ping.end)
-        .expect("ping never answered -- swallowed as phantom interior");
+        .expect("ping never answered - swallowed as phantom interior");
     assert_valid(reply);
     assert_eq!(status(reply).0.result(), Some(ResultCode::Ok));
     // Recovery bound: each 0x00-plausible junk anchor in the garble costs
@@ -421,11 +421,11 @@ fn foreign_baud_garbage_recovers_within_the_data_bound() {
     let lead = reply.at - ping.end;
     assert!(
         lead < 1000 * TICKS_PER_US,
-        "ping answered {} us after its end -- recovery unbounded",
+        "ping answered {} us after its end - recovery unbounded",
         lead / TICKS_PER_US
     );
 
-    // The exchanges after it stay clean and prompt -- no one-late residue
+    // The exchanges after it stay clean and prompt - no one-late residue
     // (the indefinite cascade the hunt-flip fixed; CRC rejection of the
     // phantom flips the hunt on, and the hunt converges).
     for k in 0..2 {
@@ -482,7 +482,7 @@ fn rescue_pulse_drops_to_500k() {
 fn zero_payload_write_does_not_trip_rescue() {
     // protocol sec 8.1 phantom-rescue regression net: a long WRITE of zeros keeps the
     // line dominant for most of its wire time (a zero byte is low for 9 of
-    // its 10 bit-times) -- bench-caught on the FE-era confirm, which sampled
+    // its 10 bit-times) - bench-caught on the FE-era confirm, which sampled
     // mid-payload and dropped the rate mid-instruction. The veto now lives
     // in the chip's main-loop sampler (ring-frozen window: every completed
     // char moves NDTR); at this model level the pin holds that ordinary
@@ -511,7 +511,7 @@ fn short_break_is_not_rescue(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
 
-    // Ordinary frames, each led by a normal break (risen by ISR entry, protocol sec 8.1) --
+    // Ordinary frames, each led by a normal break (risen by ISR entry, protocol sec 8.1) -
     // no false rescue, diagnostics stay clean across several exchanges.
     for k in 0..4 {
         sim.host_send(&instruction(ID5, Opcode::Ping, 0, &[]));
@@ -534,7 +534,7 @@ fn short_break_is_not_rescue(baud_idx: u8) {
 /// The wrong-baud wedge, replayed: wrong-baud garble marination alone once
 /// made a fleet servo permanently deaf under the FE-era storm throttle (the
 /// mute's restore chain died through a stolen poll link). The surviving
-/// design (errors never interrupt; the break detector is the only wake --
+/// design (errors never interrupt; the break detector is the only wake -
 /// transport sec 7)
 /// has no mute and nothing to wedge: faster-baud garble rings silently (zero
 /// wakes, protocol sec 3.4), slower-baud garble wakes into junk that dies by data, and
@@ -545,14 +545,14 @@ fn wrong_baud_marination_never_deafens() {
     let mut sim = Sim::new(BaudRate::B1000000);
     let _s = sim.add_servo(ID5);
 
-    // Phase 1: 3M traffic at the 1M servo -- sub-10-bit lows, invisible.
+    // Phase 1: 3M traffic at the 1M servo - sub-10-bit lows, invisible.
     sim.set_host_baud(BaudRate::B3000000);
     for _ in 0..25 {
         sim.host_send(&write_gv(ID5, 0x0A0A0A0A));
     }
     sim.run();
 
-    // Phase 2: 0.5M traffic -- every foreign break a genuine >=10-bit low:
+    // Phase 2: 0.5M traffic - every foreign break a genuine >=10-bit low:
     // the servo wakes into garbled junk, anchors it, and data kills it.
     sim.set_host_baud(BaudRate::B500000);
     for _ in 0..25 {

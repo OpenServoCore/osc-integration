@@ -7,7 +7,7 @@
 //!
 //! One streaming machine per receiver: wire events feed bit spans in wall
 //! order, gaps between events are idle-high by construction (one talker at
-//! a time), and outputs are ring artifacts -- characters ring regardless of
+//! a time), and outputs are ring artifacts - characters ring regardless of
 //! framing violations (FE is only a wake, protocol sec 3.4), a qualified
 //! break rings one 0x00 and wakes (F2/F3).
 //!
@@ -222,7 +222,7 @@ mod tests {
         for b in [0x00u8, 0x5A, 0xFF, 0x01] {
             let out = resample(&[b], BaudRate::B1000000, BaudRate::B1000000);
             if b == 0 {
-                // A matched-rate 0x00 is 9 low bits -- under the break bar.
+                // A matched-rate 0x00 is 9 low bits - under the break bar.
                 assert_eq!(out, vec![RxOut::Byte(0)], "byte {b:#04x}");
             } else {
                 assert_eq!(out, vec![RxOut::Byte(b)], "byte {b:#04x}");
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn fast_traffic_mostly_vanishes_at_the_slower_rate() {
         // A 3M frame at 1M: spans compress to fractions of the receiver's
-        // bit -- far fewer characters than sent, and no breaks.
+        // bit - far fewer characters than sent, and no breaks.
         let sent = [0x00u8, 0x05, 0x30, 0x80, 0xA5, 0x11, 0x22, 0x33];
         let out = resample(&sent, BaudRate::B3000000, BaudRate::B1000000);
         assert!(out.len() < sent.len() / 2, "got {out:?}");
@@ -254,7 +254,7 @@ mod tests {
     fn fast_break_span_is_invisible_at_the_slower_rate() {
         let mut m = CrossRx::new(BaudRate::B1000000);
         let mut out = Vec::new();
-        // A 3M break: 14 * 16 ticks = 4.7 receiver bits -- under the bar.
+        // A 3M break: 14 * 16 ticks = 4.7 receiver bits - under the bar.
         m.on_break(0, 14 * bit_ticks(BaudRate::B3000000), &mut out);
         m.flush(&mut out);
         assert!(!out.contains(&RxOut::Break), "got {out:?}");

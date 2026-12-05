@@ -1,5 +1,5 @@
 //! Host-in-the-loop: the production `osc_host` engine scheduling the
-//! production servo stack over the sim wire -- both grid columns closed
+//! production servo stack over the sim wire - both grid columns closed
 //! end-to-end with no scripted host bytes. Assertions read decoded events
 //! and table state (spec style), not raw hex.
 
@@ -263,7 +263,7 @@ fn enum_exact_prefix_elects_the_sole_matcher() {
         other => panic!("expected Done, got {other:?}"),
     }
 
-    // A prefix nobody carries: quiet completion with zero statuses -- the
+    // A prefix nobody carries: quiet completion with zero statuses - the
     // walk's empty-subtree verdict.
     let n = build::mgmt_enum(&mut p, 128, &[0x77; UID_LEN]).unwrap();
     sim.host_submit(Command::Exchange {

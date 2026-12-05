@@ -10,7 +10,7 @@
 //! These scenarios run on the SCRIPTED host with overlapping schedules: the
 //! link-mode client rig cannot hold a park across commands (every exchange
 //! runs the queue dry, which is unbounded quiet), so client-level suites
-//! only see the paced choreographies -- by design, those are always clean.
+//! only see the paced choreographies - by design, those are always clean.
 
 use osc_integration::sim::{Sim, Source, instruction};
 use osc_protocol::wire::{Opcode, STARVE_HORIZON_BYTE_TIMES};
@@ -46,7 +46,7 @@ fn a_phantom_dies_at_the_next_frames_break() {
     let t = sim.now_us() + 50;
     // Superposition residue: a plausible prefix that never completes. The
     // next frame's own break byte lands as the header's 4th byte, so the
-    // phantom claims LEN 0xFA -- a 253-byte footprint.
+    // phantom claims LEN 0xFA - a 253-byte footprint.
     sim.inject_break_at(t);
     sim.inject_garble_at(t + 15, 0x05);
     sim.inject_garble_at(t + 30, 0xFA);
@@ -80,7 +80,7 @@ fn a_phantom_dies_at_the_next_frames_break() {
 fn migration_garble_storms_the_switched_receiver() {
     // End-to-end through the waveform model: a real baud write moves the
     // servo to 3M (deferred apply at ack drain), then the host's next 1M
-    // frame reaches it as spurious breaks + multiplied characters -- never
+    // frame reaches it as spurious breaks + multiplied characters - never
     // a resolvable frame, so the servo cannot answer traffic at the old
     // rate. This is the migration window every already-switched servo sits
     // in while its slower siblings are still being written.

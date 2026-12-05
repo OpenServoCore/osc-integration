@@ -1,6 +1,6 @@
 //! Instruction-set semantics (protocol sec 4): each case
 //! builds a sealed host instruction, runs the sim, and asserts on the decoded
-//! status frame + table state. Reads as the spec -- plain assertions, no
+//! status frame + table state. Reads as the spec - plain assertions, no
 //! snapshots.
 
 use osc_integration::sim::{
@@ -336,7 +336,7 @@ fn mgmt_enum_empty_prefix_is_the_tree_root(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
 
-    // prefix_len 0 matches every servo -- with one on the bus, a clean reply.
+    // prefix_len 0 matches every servo - with one on the bus, a clean reply.
     sim.host_send(&instruction(BROADCAST, Opcode::Mgmt, 0, &enum_args(0, &[])));
     let frames = sim.run();
 
@@ -345,7 +345,7 @@ fn mgmt_enum_empty_prefix_is_the_tree_root(baud_idx: u8) {
     assert_eq!(payload, sim.servo_uid(s));
 }
 
-/// protocol sec 8.2: a staged ENUM reply is collision-tolerant -- a peer's break landing
+/// protocol sec 8.2: a staged ENUM reply is collision-tolerant - a peer's break landing
 /// in its reply gap (exactly the transport's staged-reply-kill evidence)
 /// must not silence it. Before the ENUM exemption the kill made the laggard
 /// of two matchers yield, the wire carried one clean frame, and the walk
@@ -376,7 +376,7 @@ fn mgmt_enum_reply_survives_a_peer_break_in_the_reply_gap(baud_idx: u8) {
 
 /// Two matchers, one trigger lagging past the leader's break (the handler
 /// cost stands in for the silicon's dispatch-latency spread): the wire must
-/// carry the collision -- never one clean frame with the laggard silent
+/// carry the collision - never one clean frame with the laggard silent
 /// (protocol sec 8.2 "garbage IS the collision signal"; the yield hid id 1 from
 /// 65% of fleet walks at 1M).
 #[test_log::test]
@@ -402,7 +402,7 @@ fn mgmt_enum_two_matchers_collide_never_one_clean_frame() {
         },
     );
 
-    // Both UIDs begin 0x03 -- an 8-bit prefix both match.
+    // Both UIDs begin 0x03 - an 8-bit prefix both match.
     sim.host_send(&instruction(
         BROADCAST,
         Opcode::Mgmt,
@@ -540,7 +540,7 @@ fn profile_read_gathers_configured_spans(baud_idx: u8) {
     let s = sim.add_servo(ID5);
 
     // Configure slot 0 over the wire (protocol sec 4.2: ordinary WRITEs, no new
-    // instruction): model + the fw low byte (3 B at 0x000, odd length -- no
+    // instruction): model + the fw low byte (3 B at 0x000, odd length - no
     // parity constraint) then the comms id byte.
     let words = [
         SpanWord::new(0, 3).unwrap().to_bits(),

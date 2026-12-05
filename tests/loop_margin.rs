@@ -221,9 +221,8 @@ fn fundamentals(r: &Rows, cycles: usize) -> (C, C, C) {
     (dft(&r.u, k), dft(&r.omega, k), th)
 }
 
-/// The speed gains the bench servo stores, set stamp 0xd1c4: every margin
-/// sweep with the back-EMF floor at 93 ran on them (bringup
-/// captures/blend-margin).
+/// The speed gains the bench servo stores, set stamp 0xd1c4. Every margin
+/// sweep with the back-EMF floor at 93 ran on them.
 fn stored_speed_gains(t: &mut ControlTable) {
     let v = &mut t.config.loop_velocity;
     v.v_kp_q88 = 57;
@@ -502,11 +501,11 @@ fn the_margins_read_on_a_quiet_mg90_are_the_loop_models() {
 /// speed gains, each a burst up and a burst down per point, repeat within 1
 /// dB and 10 degrees at every point of both bands, and their phase margins
 /// within 5 degrees: the bench gate's repeatability, on the plant the sim
-/// knows. The speed loop's margin is its band's [`phase_floor`]: with a
+/// knows. The speed loop's margin is its band's [`phase_floor`]. With a
 /// boxcar on every period it sits near 0 dB across the band, where a
-/// crossover reads in one sweep and not the next (bringup
-/// captures/blend-margin, b1 and b2 at 742 c/s). The gain margin decides a 6
-/// dB acceptance floor, so the two agree within 1 dB or both read at least
+/// crossover reads in one bench sweep and not the next (two sweeps at 742
+/// c/s). The gain margin decides a 6 dB acceptance floor, so the two agree
+/// within 1 dB or both read at least
 /// 12 dB, twice the floor, where their scatter cannot change the verdict.
 #[test]
 fn two_sweeps_on_the_bench_mg90_repeat_within_the_bounds() {
@@ -588,8 +587,7 @@ fn the_triangle_rides_the_velocity_reference_under_the_deadman() {
 /// The slow cruise's speed band on the stored speed gains, with a boxcar
 /// on every period: within this of 0 dB at every point, and this
 /// [`phase_floor`], degrees. The bench reads -3.5 to +4.9 dB over both
-/// sweeps at 742 and 1453 c/s, and a floor of 88 at 742 (bringup
-/// captures/blend-margin, b1 and b2).
+/// sweeps at 742 and 1453 c/s, and a floor of 88 at 742.
 const SLOW_LEVEL_DB: f64 = 5.0;
 const SLOW_FLOOR_DEG: f64 = 85.0;
 /// The share of the current limit a large move's braking stays under. The
