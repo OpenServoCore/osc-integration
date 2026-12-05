@@ -15,8 +15,7 @@ use osc_servo_core::pos_lut::POINTS;
 /// The plant's own resistance as the rig stores it.
 const R_Q12: u16 = 7270;
 /// 11/16 of it: the boxcar reads 1.46 to 1.48 x the rotor at the cruise,
-/// inside the bench's 1.38 to 1.48 at 1453 c/s (bringup
-/// kb/scratch/reversals-2/report-bemf-width.md).
+/// inside the bench's 1.38 to 1.48 at 1453 c/s.
 const R_OVER_Q12: u16 = (R_Q12 as u32 * 11 / 16) as u16;
 /// The least the boxcar reads over the rotor on [`R_OVER_Q12`], as a
 /// ratio: the bench's low end.
