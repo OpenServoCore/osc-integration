@@ -279,13 +279,11 @@ impl SimRing {
 }
 
 impl RxRing for SimRing {
-    fn bytes(&self) -> &[u8] {
+    type Bytes = RingBytes;
+
+    fn bytes(&self) -> Ring<RingBytes> {
         self.clock_lag.set(0);
-        // SAFETY: test-only aliasing (mirrors mocks::bus::FakeRing); the Sim
-        // pushes only between driver calls, never while a returned slice is
-        // live.
-        let arr: &[u8; RING_LEN] = unsafe { &(*self.state.buf.get()).0 };
-        &arr[..]
+        self.state.ring()
     }
 
     fn cursor(&self) -> u16 {
