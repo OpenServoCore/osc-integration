@@ -215,16 +215,14 @@ struct LinkRig {
 }
 
 /// Records append verbatim (length-prefixed already): the sink IS the pipe's
-/// outbound byte stream. It always has a slot.
+/// outbound byte stream. It always has room.
 struct RecordLog(Vec<u8>, [u8; osc_host::link::MAX_RESPONSE]);
 
 impl osc_host::link::RecordSink for RecordLog {
-    fn slot(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.1)
-    }
-
-    fn commit(&mut self, len: usize) {
-        self.0.extend_from_slice(&self.1[..len]);
+    fn record(&mut self, build: impl FnOnce(&mut [u8]) -> usize) -> bool {
+        let n = build(&mut self.1);
+        self.0.extend_from_slice(&self.1[..n]);
+        true
     }
 }
 

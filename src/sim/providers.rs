@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use dma_buffers::ring::Ring;
 use osc_protocol::crc::update as osc_crc_continue;
 use osc_servo_core::BaudRate;
 use osc_servo_drivers::bus::snapshot::{Buf, gather};
@@ -22,11 +23,15 @@ pub const RING_LEN: usize = 512;
 
 // --- shared per-servo state -------------------------------------------------
 
+/// The ring storage type.
+pub type RingBytes = [u8; RING_LEN];
+
 #[repr(align(2))]
-struct RingBuf([u8; RING_LEN]);
+struct RingBuf(RingBytes);
 
 pub struct RingState {
-    buf: UnsafeCell<RingBuf>,
+    // Leaked: a ring view needs storage that lives for the whole program.
+    buf: &'static UnsafeCell<RingBuf>,
     cursor: Cell<u16>,
     written: Cell<u32>,
 }
@@ -34,7 +39,7 @@ pub struct RingState {
 impl RingState {
     pub fn new() -> Rc<Self> {
         Rc::new(Self {
-            buf: UnsafeCell::new(RingBuf([0; RING_LEN])),
+            buf: Box::leak(Box::new(UnsafeCell::new(RingBuf([0; RING_LEN])))),
             cursor: Cell::new(0),
             written: Cell::new(0),
         })
@@ -46,17 +51,17 @@ impl RingState {
     pub fn push(&self, b: u8) {
         let i = self.cursor.get() as usize;
         // SAFETY: single-threaded harness; the Sim only pushes between driver
-        // calls, never while a `bytes()` slice is live (see `RxRing::bytes`).
-        unsafe { (*self.buf.get()).0[i] = b };
+        // calls, never while a slice of the ring is live.
+        unsafe { self.buf.get().cast::<u8>().add(i).write(b) };
         self.cursor.set(((i + 1) % RING_LEN) as u16);
         self.written.set(self.written.get().wrapping_add(1));
     }
 
-    pub fn bytes(&self) -> &[u8] {
-        // SAFETY: test-only aliasing (see `push`); the buffer is never
-        // mutated while a returned slice is live.
-        let arr: &[u8; RING_LEN] = unsafe { &(*self.buf.get()).0 };
-        &arr[..]
+    /// A view of the ring storage.
+    pub fn ring(&self) -> Ring<RingBytes> {
+        // SAFETY: leaked storage, valid for the program; `push` writes it
+        // only between driver calls.
+        unsafe { Ring::from_ptr(&raw const (*self.buf.get()).0) }
     }
 
     pub fn written(&self) -> u32 {
@@ -276,9 +281,9 @@ impl SimRing {
 impl RxRing for SimRing {
     fn bytes(&self) -> &[u8] {
         self.clock_lag.set(0);
-        // SAFETY: test-only aliasing (mirrors mocks::bus::FakeRing); the buffer
-        // is never mutated while a returned slice is live -- the Sim pushes only
-        // between driver calls.
+        // SAFETY: test-only aliasing (mirrors mocks::bus::FakeRing); the Sim
+        // pushes only between driver calls, never while a returned slice is
+        // live.
         let arr: &[u8; RING_LEN] = unsafe { &(*self.state.buf.get()).0 };
         &arr[..]
     }

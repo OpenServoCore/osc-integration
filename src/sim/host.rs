@@ -17,6 +17,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::vec::Vec;
 
+use dma_buffers::ring::Ring;
 use osc_host::engine::{HostBus, Terminal};
 use osc_host::pipe::REQUEST_BUFFER_LEN;
 use osc_host::traits::{
@@ -25,7 +26,7 @@ use osc_host::traits::{
 use osc_servo_abi::baud::BaudRate;
 
 use super::core::{Core, Event, TICKS_PER_US, Talker, break_ticks, byte_ticks};
-use super::providers::{BaudState, DeadlineState, RingState};
+use super::providers::{BaudState, DeadlineState, RingBytes, RingState};
 
 /// One engine event, copied out of the ring for the harness.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,8 +55,11 @@ pub const HOST_MARK_LAG_US: u64 = 3;
 /// The adapter's mark buffer depth (`RxRing::marks`).
 const MARKS_LEN: usize = 256;
 
+type Marks = [u32; MARKS_LEN];
+
 pub struct MarkState {
-    marks: UnsafeCell<[u32; MARKS_LEN]>,
+    // Leaked: a ring view needs storage that lives for the whole program.
+    marks: &'static UnsafeCell<Marks>,
     marked: Cell<u32>,
     /// A detector latch awaiting service: a second break inside it
     /// coalesces into the same mark.
@@ -65,7 +69,7 @@ pub struct MarkState {
 impl MarkState {
     pub fn new() -> Rc<Self> {
         Rc::new(Self {
-            marks: UnsafeCell::new([0; MARKS_LEN]),
+            marks: Box::leak(Box::new(UnsafeCell::new([0; MARKS_LEN]))),
             marked: Cell::new(0),
             pending: Cell::new(false),
         })
@@ -81,9 +85,15 @@ impl MarkState {
     pub fn publish(&self, ring: &RingState) {
         self.pending.set(false);
         let n = self.marked.get();
-        // SAFETY: single-threaded harness; never mutated while a `marks()`
-        // slice is live (the Sim publishes only between engine calls).
-        unsafe { (*self.marks.get())[n as usize % MARKS_LEN] = ring.written().wrapping_sub(1) };
+        // SAFETY: single-threaded harness; the Sim publishes only between
+        // engine calls, never while a slice of the marks is live.
+        unsafe {
+            self.marks
+                .get()
+                .cast::<u32>()
+                .add(n as usize % MARKS_LEN)
+                .write(ring.written().wrapping_sub(1))
+        };
         self.marked.set(n.wrapping_add(1));
     }
 }
@@ -151,18 +161,21 @@ impl FrameStore for HostStore {
 pub struct HostRing(pub Rc<RingState>, pub Rc<MarkState>);
 
 impl RxRing for HostRing {
-    fn bytes(&self) -> &[u8] {
-        self.0.bytes()
+    type Bytes = RingBytes;
+    type Marks = Marks;
+
+    fn bytes(&self) -> Ring<RingBytes> {
+        self.0.ring()
     }
 
     fn written(&self) -> u32 {
         self.0.written()
     }
 
-    fn marks(&self) -> &[u32] {
-        // SAFETY: see `MarkState::publish`.
-        let arr: &[u32; MARKS_LEN] = unsafe { &*self.1.marks.get() };
-        &arr[..]
+    fn marks(&self) -> Ring<Marks> {
+        // SAFETY: leaked storage, valid for the program; see
+        // `MarkState::publish`.
+        unsafe { Ring::from_ptr(self.1.marks.get().cast_const()) }
     }
 
     fn marked(&self) -> u32 {
