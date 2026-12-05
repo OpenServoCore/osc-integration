@@ -1,12 +1,12 @@
 # Testing: the three gears
 
 The transport is verified by three test gears, each proving something the others
-structurally cannot. Green across all three - `scripts/gears.sh` - is what lets
-us pronounce the tree good.
+structurally cannot. Green across all three is what lets us pronounce the
+tree good.
 
 | gear | proves | where | gate |
 |------|--------|-------|------|
-| **1 - unit** | the pieces are individually correct: codec, CRC vectors, control-table rules, driver internals | in-crate `#[cfg(test)]` across `firmware/lib/*`, `osc-servo-ch32` and `osc-bench` | CI |
+| **1 - unit** | the pieces are individually correct: codec, CRC vectors, control-table rules, driver internals | in-crate `#[cfg(test)]` across `osc-servo-core`, `osc-servo-drivers`, `osc-board-file`, `osc-servo-ch32` and `osc-bench` | CI of each repository |
 | **2 - DES** | the pieces compose correctly under adversarial sequencing, at every baud, deterministically | `osc-integration` (discrete-event sim) | CI |
 | **3 - bench** | the real silicon meets timing and survives zero-gap load under real ISR/DMA/drift | `osc-bench tests/hardware` (hardware-in-the-loop) | on-rig |
 
@@ -33,25 +33,24 @@ phase the dearer of the Closed and OpenLoop rows.
 
 ## Running
 
+Each gear runs in the repository that holds its tests. Gears 1 and 2 are
+deterministic and need no hardware:
+
 ```sh
-scripts/gears.sh
+cargo test                                            # osc-integration: gear 2, and its own gear 1
+cargo test --features loop-margin --test loop_margin  # osc-integration: gear 2, the loop margins
+cargo test                                            # osc-servo-core, osc-servo-drivers, osc-board-file: gear 1
+cargo test --features ch32v006x8x6 --lib              # osc-servo-ch32: gear 1 (chip crate)
+cargo test --lib                                      # osc-bench: gear 1 (bench units)
 ```
 
-Gears 1 and 2 are deterministic and need no hardware. Gear 3 needs an
-osc-adapter with a flashed V006 on its bus; the script auto-detects the adapter
-by its USB identity and **skips** gear 3 (rather than failing) when no rig is
-attached. Force-skip with `SKIP_BENCH=1`; force-run with `BENCH_FORCE=1`. The
-suite targets servo id 1 at the 1 M boot baud by default; override with
-`BENCH_ID` / `BENCH_BAUD`.
-
-The gears map to plain cargo invocations if you want to run one directly:
+Gear 3 runs from osc-bench and needs an osc-adapter with a flashed V006 on its
+bus. The suite targets servo id 1 at the 1 M boot baud by default; override
+with `BENCH_ID` / `BENCH_BAUD`.
 
 ```sh
-( cd firmware/lib && cargo test --workspace )            # gear 1 + 2
-( cd osc-servo-ch32 && cargo test --features ch32v006x8x6 --lib )   # gear 1 (chip crate)
-( cd osc-bench  && cargo test --lib )                  # gear 1 (bench units)
-( cd osc-bench  && cargo test --test hardware -- --test-threads=1 )   # gear 3
-( cd osc-bench  && cargo test --test usb_session -- --test-threads=1 ) # gear 3, adapter sessions
+cargo test --test hardware -- --test-threads=1        # osc-bench: gear 3
+cargo test --test usb_session -- --test-threads=1     # osc-bench: gear 3, adapter sessions
 ```
 
 ## Torque limit pins
@@ -59,13 +58,13 @@ The gears map to plain cargo invocations if you want to run one directly:
 The OpenLoop duty limiter, the stall permit lease and the class default
 limits (control-theory "Limits") are pinned in gears 1
 and 2. The DES pins run the kernel against the MG90-scale R-L plant rig
-(`integration/src/plant.rs`: 4.9 ohm winding, 7.9 V rail), so they
+(`src/plant.rs`: 4.9 ohm winding, 7.9 V rail), so they
 read the winding current the limiter only sees through the shunt window
 one tick late. Unless a pin says otherwise the limit is 280 counts and
-the goal is 64% duty, in both directions. Paths below are under
-`firmware/lib`.
+the goal is 64% duty, in both directions. Paths below that start with
+`tests/` are in this repository; the others name their repository.
 
-The limiter law (`core/src/kernel/phases/loops/duty_limit.rs`):
+The limiter law (`osc-servo-core src/kernel/phases/loops/duty_limit.rs`):
 
 - `blind_goal_passes_raw` - a goal at or under the window floor comes
   back unchanged at any current, a zero limit included.
@@ -85,8 +84,8 @@ The limiter law (`core/src/kernel/phases/loops/duty_limit.rs`):
   pins, only a ceiling held under the goal does, and taking the pin
   clears it.
 
-The floor, the observer and the defaults (`core/src/estimator/window.rs`,
-`fusion.rs`, `core/src/regions/config.rs`):
+The floor, the observer and the defaults (`osc-servo-core src/estimator/window.rs`,
+`fusion.rs`, `src/kernel/tests.rs`, `src/board.rs`; `osc-servo-abi src/units.rs`):
 
 - `floor_duty_is_window_valid` - the floor duty clears the current
   window for floors of 100, 160 and 240 ticks; 160 of 1200 is 4356.
@@ -102,14 +101,14 @@ The floor, the observer and the defaults (`core/src/estimator/window.rs`,
 - `unset_model_holds_tau_d_at_zero` - with the motor model unset, a
   driven and moving shaft never moves tau_d off zero while theta still
   tracks.
-- `arm_b_rig_reproduces_the_count_seeds` - the protection defaults seed
+- `a_33_mohm_chain_gives_its_count_seeds` - the protection defaults seed
   the yield current, its release and the trip as 154 / 55 / 1352 counts
   on the 33 mohm chain.
 - `current_counts_scales_with_the_shunt_and_saturates` - 500 mA is 554
   counts on the 60 mohm chain.
 
-The current the limiter reads (`core/src/estimator/window.rs`,
-`core/src/kernel/tests.rs`, `integration/tests/window_current.rs`):
+The current the limiter reads (`osc-servo-core src/estimator/window.rs`,
+`src/kernel/tests.rs`; `tests/window_current.rs`):
 
 - `settle_gain_bands_start_at_their_edge` - each 8-tick band takes its
   gain from its first tick to its last.
@@ -150,8 +149,8 @@ The current the limiter reads (`core/src/estimator/window.rs`,
   100-tick OpenLoop window reads 304 for 300 counts in the stream's
   `current` while `current_raw` stays raw; past the table it reads 300.
 
-The lease and the flags (`core/src/kernel/tests.rs`,
-`core/src/services/bus/tests/mod.rs`):
+The lease and the flags (`osc-servo-core src/kernel/tests.rs`,
+`src/services/bus/tests/mod.rs`):
 
 - `permit_lease_expires_without_a_host` - one write opens the endstop
   for 0.99 to 1.01 s, then it stays closed; the kernel never clears the
@@ -177,7 +176,7 @@ The lease and the flags (`core/src/kernel/tests.rs`,
 - `off_soft_limits_clamp_goals_to_the_physical_stops` - a Position goal
   past either stop lands the profile at the stop.
 - `soft_limits_take_0_0_as_off_and_every_other_pair_by_the_rules`
-  (`core/src/regions/config.rs`) - 0 / 0 is accepted in one write; every
+  (`osc-servo-abi src/table/config.rs`) - 0 / 0 is accepted in one write; every
   other pair, one side 0 among them, passes or fails the stops and order
   rules as before.
 - `permit_write_bumps_the_generation_only_when_set` - only a committed
@@ -185,7 +184,7 @@ The lease and the flags (`core/src/kernel/tests.rs`,
   misses the byte and a staged HOLD write do not, and one span over
   torque and permit is judged as committed.
 
-The limiter on the plant rig (`integration/tests/torque_limit.rs`):
+The limiter on the plant rig (`tests/torque_limit.rs`):
 
 - `openloop_locked_rotor_mid_travel_holds_at_i_lim` - 2 s on a locked
   rotor: peak within 1.1x the limit, mean after the first 100 ms within
@@ -232,7 +231,7 @@ The limiter on the plant rig (`integration/tests/torque_limit.rs`):
   160 ticks the two published floors read 1734 and 4356 from the first
   tick, torque off.
 
-A virgin servo (`integration/tests/class_defaults.rs`, boot seed on the
+A virgin servo (`tests/class_defaults.rs`, boot seed on the
 60 mohm chain):
 
 - `virgin_openloop_run_never_collision_trips` - free runs at +/-64%, 30%
@@ -245,15 +244,14 @@ A virgin servo (`integration/tests/class_defaults.rs`, boot seed on the
 ## Thrown hold pins
 
 The thrown hold (control-theory "The Position Loop", `position::Thrown`) is
-pinned in gear 1. The two DES pins in `core/src/kernel/tests.rs` run the
+pinned in gear 1. The two DES pins in `osc-servo-core src/kernel/tests.rs` run the
 kernel against `ThrownShaft`, a kinematic plant in the shape of the free
 horn's rows after a long move: the pot rests at one of two places either
 side of the goal, a drive kept up for 15 ms throws it to the other in 3 or
 4 ms and it stops dead there, and undriven it stays. The loops and the
 observer are the development servo's stored set, the band 4 counts, the
 motor model unset so no load estimate forms. A hold hunts when the motor
-is driven on more than 2% of the ticks of its last 500 ms. Paths below are
-under `firmware/lib`.
+is driven on more than 2% of the ticks of its last 500 ms.
 
 - `a_hold_the_play_throws_wider_than_the_zone_comes_to_rest` - ends 18
   below and 19 above the goal: the hold parks at -18 after its ninth loss,
@@ -271,12 +269,12 @@ under `firmware/lib`.
 - `a_load_ends_the_thrown_holds_park_at_once` - the same rig with the rule's
   park set on it: never braked, held on every tick, the count 0.
 
-The loaded and yielded holds of `integration/tests/loaded_hold.rs` and
+The loaded and yielded holds of `tests/loaded_hold.rs` and
 `yield_hold.rs` run unchanged with the rule in: a loaded hold rests in the
 zone with the drive on, the stall latch and the yield fold come as without
 it.
 
-The rule's state (`core/src/kernel/phases/loops/position.rs`):
+The rule's state (`osc-servo-core src/kernel/phases/loops/position.rs`):
 `a_hold_lost_twice_is_the_plain_hold`,
 `a_thrown_hold_parks_after_the_rest_and_inside_the_zone_only`,
 `the_reach_grows_a_band_every_second_loss_to_five`,
@@ -370,7 +368,7 @@ full baud matrix (0.5 M / 1 M / 2 M / 3 M).
   the single-servo instruction set, coordinated reads, and the management
   plane happy paths.
 
-Longer soak: `BENCH_BURST_CYCLES=25000 scripts/gears.sh`.
+Longer soak, in osc-bench: `BENCH_BURST_CYCLES=25000 cargo test --test hardware -- --test-threads=1`.
 
 ### The strict burst gate
 
