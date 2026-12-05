@@ -12,6 +12,7 @@ osc-host           = { workspace = true }
 osc-protocol.workspace = true
 osc-servo-abi.workspace = true
 control-table.workspace = true
+heapless.workspace = true
 tinyboot-protocol = "0.5.1"
 log = "0.4"
 

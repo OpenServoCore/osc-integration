@@ -8,7 +8,7 @@ use osc_protocol::crc::checksum as osc_crc;
 use osc_protocol::frame::Header;
 use osc_protocol::tel::stream_head;
 use osc_protocol::wire::{self, Id, Inst, Opcode, ResultCode};
-use osc_servo_abi::table::telemetry::tick_flag;
+use osc_servo_abi::table::telemetry::TickFlags;
 use osc_servo_core::tel::{Chunks, STREAM_SAMPLES_MAX};
 use osc_servo_core::{ControlTableCell, TelemetryTick};
 
@@ -79,9 +79,9 @@ pub struct TelSample {
 pub fn tel_sample(i: u32) -> TelSample {
     let raw = |base: u16| base | (i as u16 & 0xFF);
     let valid = if i.is_multiple_of(2) {
-        tick_flag::I_VALID | tick_flag::V_VALID
+        TickFlags::I_VALID | TickFlags::V_VALID
     } else {
-        0
+        TickFlags::empty()
     };
     TelSample {
         tick: TelemetryTick {

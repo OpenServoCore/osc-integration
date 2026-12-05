@@ -15,16 +15,14 @@ use osc_integration::sim::{
 use osc_protocol::crc::update as osc_crc_continue;
 use osc_protocol::wire::{MgmtOp, Opcode, ResultCode};
 use osc_servo_abi::table::CALIB_BASE_ADDR;
+use osc_servo_abi::table::addr::telemetry::common::STATUS_FLAGS;
 use osc_servo_abi::table::calib::addr::motor::{KE_VPC_Q412, RECIP_KE_Q610};
 use osc_servo_abi::table::calib::addr::pot::{RAW_MAX, RAW_MIN};
 use osc_servo_abi::table::control::addr::lifecycle::TORQUE_ENABLE;
 use osc_servo_abi::table::control::addr::pos_lut::{
     POS_LUT_CMD, POS_LUT_PAGE, POS_LUT_POINTS, POS_LUT_STATE,
 };
-use osc_servo_abi::table::{
-    addr::telemetry::common::STATUS_FLAGS,
-    telemetry::{STATUS_FLAG_CALIB_DEFAULTS, STATUS_FLAG_CONFIG_DEFAULTS, STATUS_FLAG_UNSAVED},
-};
+use osc_servo_abi::table::telemetry::StatusFlags;
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::persist::{CalibImage, Slot};
 use osc_servo_core::pos_lut::{INTERVALS, PAGE_POINTS, PAGES, POINTS, cmd, interp_q4, state};
@@ -93,7 +91,7 @@ fn pos_lut_state(sim: &mut Sim) -> u8 {
 
 /// The store bits of `status_flags`: the images boot did not load.
 fn store_bits(sim: &mut Sim) -> u8 {
-    read_byte(sim, STATUS_FLAGS) & (STATUS_FLAG_CONFIG_DEFAULTS | STATUS_FLAG_CALIB_DEFAULTS)
+    read_byte(sim, STATUS_FLAGS) & FRESH
 }
 
 fn set_torque(sim: &mut Sim, on: bool) {
@@ -101,7 +99,7 @@ fn set_torque(sim: &mut Sim, on: bool) {
 }
 
 fn unsaved(sim: &mut Sim) -> bool {
-    read_byte(sim, STATUS_FLAGS) & STATUS_FLAG_UNSAVED != 0
+    read_byte(sim, STATUS_FLAGS) & StatusFlags::UNSAVED.bits() != 0
 }
 
 fn page_bytes(k: &[i16; POINTS], page: usize) -> Vec<u8> {
@@ -365,7 +363,9 @@ fn save_while_loading_or_rejected_persists_identity(baud_idx: u8) {
 
 // The table in the CALIB image: SAVE, reboot, torn saves, rot, FACTORY
 
-const FRESH: u8 = STATUS_FLAG_CONFIG_DEFAULTS | STATUS_FLAG_CALIB_DEFAULTS;
+const FRESH: u8 = StatusFlags::CONFIG_DEFAULTS
+    .union(StatusFlags::CALIB_DEFAULTS)
+    .bits();
 
 /// The mg90-a table loaded and LIVE.
 fn go_live(sim: &mut Sim) {
@@ -506,7 +506,7 @@ fn an_unreadable_or_other_layout_calib_image_boots_identity_on_defaults(baud_idx
         let s = again.add_servo_with_store(ID5, flash);
         assert_eq!(pos_lut_state(&mut again), state::IDENTITY);
         assert_eq!(array(&again, s), ZERO);
-        assert_eq!(store_bits(&mut again), STATUS_FLAG_CALIB_DEFAULTS);
+        assert_eq!(store_bits(&mut again), StatusFlags::CALIB_DEFAULTS.bits());
     }
 }
 

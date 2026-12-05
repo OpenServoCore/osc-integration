@@ -12,7 +12,7 @@
 //! 300 us + one period and ring + 300 us + two periods.
 
 use osc_integration::sim::{Sim, Source, WireFrame, instruction};
-use osc_protocol::wire::{MAX_PAYLOAD, Opcode};
+use osc_protocol::wire::{MAX_PAYLOAD, Opcode, RESCUE_PULSE_ALWAYS_US, RESCUE_PULSE_MIN_US};
 use osc_servo_abi::table::config::DEFAULT_RESPONSE_DEADLINE_US;
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::TICK_PERIOD;
@@ -22,20 +22,15 @@ const T: u64 = 48;
 /// The sampler grid, one main-loop wake per kernel tick.
 const PERIOD: u64 = TICK_PERIOD as u64;
 /// protocol sec 8.1: a servo never switches on a shorter low.
-const NEVER_US: u64 = 250;
+const NEVER_US: u64 = RESCUE_PULSE_MIN_US as u64;
 /// protocol sec 8.1: a servo always switches on an unbroken low this long.
-const ALWAYS_US: u64 = 800;
+const ALWAYS_US: u64 = RESCUE_PULSE_ALWAYS_US as u64;
 /// The servo clock error the break detector is sized for (5 %). A fast
 /// clock shortens the 300 us window in wire time, a slow one stretches it.
 const FAST_PPM: i32 = 50_000;
 const SLOW_PPM: i32 = -50_000;
 const AT_US: u64 = 20_000;
-const RATES: [BaudRate; 4] = [
-    BaudRate::B500000,
-    BaudRate::B1000000,
-    BaudRate::B2000000,
-    BaudRate::B3000000,
-];
+const RATES: [BaudRate; 4] = BaudRate::ALL;
 
 fn servo_at(rate: BaudRate, skew_ppm: i32, phase: u64) -> (Sim, usize) {
     let mut sim = Sim::new(rate);

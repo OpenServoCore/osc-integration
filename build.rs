@@ -40,7 +40,8 @@ fn main() {
         let _ = writeln!(
             list,
             "    BoardFile {{ name: {name:?}, sense: {prefix}_SENSE, defaults: {prefix}_DEFAULTS, \
-             protection: {prefix}_PROTECTION }},"
+             protection: {prefix}_PROTECTION, i_settle_gain: {prefix}_I_SETTLE_GAIN, \
+             board: {prefix}_BOARD }},"
         );
     }
     list.push_str("];\n");

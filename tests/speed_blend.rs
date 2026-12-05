@@ -90,7 +90,7 @@ fn cruise(asked: i32, r_q12: u16, seed: u64) -> Cruise {
         rotor: rotor / CRUISE_TICKS as f64,
         boxcar: boxcar / fed.max(1) as f64,
         fed: fed as f64 / periods as f64,
-        faults: sh.table.with_table(|t| t.telemetry.common.fault_flags),
+        faults: (sh.table.with_table(|t| t.telemetry.common.fault_flags)).bits(),
     }
 }
 

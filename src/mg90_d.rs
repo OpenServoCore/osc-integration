@@ -120,7 +120,7 @@ pub fn set_of_record(t: &mut ControlTable) {
     cal.kinematics.angle_max_cdeg = 18433;
     cal.kinematics.gear_ratio_centi = 30805;
     cal.supply.vdd_mv = 3300;
-    cal.gear.gear_class = 2;
+    cal.gear.gear_class = osc_servo_abi::table::GearClass::Metal.as_u8();
 }
 
 /// The bench winding's drag as a torque, in winding current: Coulomb

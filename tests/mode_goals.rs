@@ -14,8 +14,8 @@ use osc_protocol::wire::ResultCode;
 use osc_servo_abi::table::control::addr::lifecycle::{
     GOAL_CURRENT, GOAL_DUTY, GOAL_POSITION, GOAL_VELOCITY, MODE, TORQUE_ENABLE,
 };
-use osc_servo_core::kernel::phases::loops::faults::CODE_NONE;
-use osc_servo_core::kernel::phases::loops::limits::flag;
+use osc_servo_abi::table::telemetry::FaultCode;
+use osc_servo_abi::table::telemetry::LimitFlags;
 use osc_servo_core::tel::Chunks;
 use osc_servo_core::{
     BaudRate, ControlTable, Dispatch, Dispatched, Kernel, Mode, MotorCmd, Payload, Reboot, Reply,
@@ -130,7 +130,7 @@ impl Rig {
         self.sh.table.with_table(f)
     }
 
-    fn code(&self) -> u8 {
+    fn code(&self) -> FaultCode {
         self.read(|t| t.telemetry.state.fault_code)
     }
 
@@ -162,12 +162,12 @@ fn a_current_goal_left_behind_does_not_cap_the_next_position_move() {
                 t.telemetry.estimates.i_lim_counts,
             )
         });
-        if flags & flag::GOAL != 0 {
+        if flags.intersects(LimitFlags::GOAL) {
             capped.get_or_insert((n, lim));
         }
         assert_eq!(
             r.code(),
-            CODE_NONE,
+            FaultCode::None,
             "latched {n} ms into the move to {goal}, at {:.1}; capped from {capped:?} (ms, i_lim_counts)",
             r.theta()
         );
@@ -202,7 +202,7 @@ fn a_current_goal_written_after_the_mode_caps_the_move() {
             t.telemetry.estimates.i_lim_counts,
         )
     });
-    assert_ne!(flags & flag::GOAL, 0, "limit_flags {flags:#04x}");
+    assert!(flags.contains(LimitFlags::GOAL), "limit_flags {flags:?}");
     assert_eq!(lim, LEFT_CURRENT.unsigned_abs());
 }
 
@@ -240,7 +240,7 @@ fn entering_position_holds_where_the_last_mode_left_the_shaft() {
         "entering Position moved the shaft from {left:.1} to {held:.1} (the goal before Velocity was {})",
         r.mid
     );
-    assert_eq!(r.code(), CODE_NONE);
+    assert_eq!(r.code(), FaultCode::None);
 }
 
 /// Velocity entered again after a detour through Position holds still: the
@@ -258,7 +258,7 @@ fn entering_velocity_holds_still_until_a_speed_is_written() {
         (still - held).abs() <= STILL_COUNTS,
         "entering Velocity moved the shaft from {held:.1} to {still:.1}"
     );
-    assert_eq!(r.code(), CODE_NONE);
+    assert_eq!(r.code(), FaultCode::None);
 }
 
 /// OpenLoop entered again after a detour through Position drives nothing:
@@ -281,5 +281,5 @@ fn entering_open_loop_drives_nothing_until_a_duty_is_written() {
     r.write(MODE, &[Mode::OpenLoop as u8]);
     let driven = r.driven(100 * MS);
     assert_eq!(driven, 0, "entering OpenLoop drove {driven} of 2000 ticks");
-    assert_eq!(r.code(), CODE_NONE);
+    assert_eq!(r.code(), FaultCode::None);
 }

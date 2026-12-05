@@ -9,14 +9,16 @@ use std::rc::Rc;
 use osc_servo_core::SeedIdentity;
 use osc_servo_core::TelStream;
 use osc_servo_core::TelemetryTick;
+use osc_servo_core::board::protection_seed_from_sense;
 use osc_servo_core::data_state::DataJob;
+use osc_servo_core::estimator::window::SettleGain;
 use osc_servo_core::pos_lut::POINTS;
 
 use super::support::TelSample;
 use osc_servo_core::traits::{Dispatch, Dispatched, Reply, Request, RequestCtx};
 use osc_servo_core::{
-    BaudRate, CalibSense, CalibSenseExt, ConfigDefaults, ControlTable, ProtectionDefaults,
-    ProtectionSeed, Reboot, Session, Shared,
+    BaudRate, CalibBoard, CalibSense, CalibSenseExt, ConfigDefaults, ControlTable,
+    ProtectionDefaults, Reboot, Session, Shared,
 };
 use osc_servo_drivers::bus::{LinkDiag, ServoBus};
 use osc_servo_drivers::tel::{TelChannel, TelLane};
@@ -46,6 +48,10 @@ pub struct BoardFile {
     pub sense: CalibSense,
     pub defaults: ConfigDefaults,
     pub protection: ProtectionDefaults,
+    /// The settle table the board hands its kernel.
+    pub i_settle_gain: SettleGain,
+    /// The CALIB board facts the image stamps at install.
+    pub board: CalibBoard,
 }
 
 /// `DEV_V006_RAIL_FLOOR_MV` through the terminal divider, as the image's
@@ -180,7 +186,7 @@ impl SimServo {
                 response_deadline_us: seed.response_deadline_us,
                 ..DEV_V006_DEFAULTS
             },
-            &ProtectionSeed::from_sense(&DEV_V006_PROTECTION, &seed.sense),
+            &protection_seed_from_sense(&DEV_V006_PROTECTION, &seed.sense),
         );
         if let Some(store) = seed.store {
             store.boot_load(shared);
@@ -218,14 +224,13 @@ impl SimServo {
 
         // The table is the comms authority (registry `Drivers::install` does
         // the same read on the chip).
-        let (id, rate_idx, response_deadline_us) = shared.table.with_table(|t| {
+        let (id, rate, response_deadline_us) = shared.table.with_table(|t| {
             (
                 t.config.common.id,
                 t.config.common.baud_rate_idx,
                 t.config.common.response_deadline_us,
             )
         });
-        let rate = BaudRate::from_idx(rate_idx).expect("seeded baud idx");
 
         let mut bus = ServoBus::new(
             SimRing::new(seed.handles.ring.clone(), seed.handles.clock_lag.clone()),

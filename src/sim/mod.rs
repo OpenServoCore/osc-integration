@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use osc_servo_abi::table::config::DEFAULT_RESPONSE_DEADLINE_US;
-use osc_servo_abi::table::telemetry::tick_flag;
+use osc_servo_abi::table::telemetry::TickFlags;
 use osc_servo_core::budget::probe::BusProbe;
 use osc_servo_core::data_state::DataJob;
 use osc_servo_core::pos_lut::POINTS;
@@ -209,15 +209,22 @@ impl Track {
 struct LinkRig {
     server: osc_host::link::LinkServer,
     out: RecordLog,
+    /// Where the bytes sent and not yet taken are in the host's frame
+    /// store: the start of a request.
+    pending: std::ops::Range<usize>,
 }
 
 /// Records append verbatim (length-prefixed already): the sink IS the pipe's
-/// outbound byte stream.
-struct RecordLog(Vec<u8>);
+/// outbound byte stream. It always has a slot.
+struct RecordLog(Vec<u8>, [u8; osc_host::link::MAX_RESPONSE]);
 
 impl osc_host::link::RecordSink for RecordLog {
-    fn record(&mut self, record: &[u8]) {
-        self.0.extend_from_slice(record);
+    fn slot(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.1)
+    }
+
+    fn commit(&mut self, len: usize) {
+        self.0.extend_from_slice(&self.1[..len]);
     }
 }
 
@@ -287,7 +294,17 @@ impl Sim {
         &mut self,
         cmd: osc_adapter_link::request::Command<'_>,
     ) -> Result<(), osc_host::engine::SubmitError> {
-        let r = self.host.as_mut().expect("host attached").bus.submit(cmd);
+        let h = self.host.as_mut().expect("host attached");
+        // Clear of the frame the engine still sends from, so a submit it
+        // refuses as busy changes no byte on the wire.
+        let at = match h.bus.held() {
+            Some(f) if f.at < osc_host::pipe::REQUEST_BUFFER_LEN / 2 => {
+                osc_host::pipe::REQUEST_BUFFER_LEN / 2 + osc_host::engine::TB_HEAD
+            }
+            _ => osc_host::engine::TB_HEAD,
+        };
+        let req = osc_host::engine::stage(cmd, &mut h.bus, at);
+        let r = h.bus.submit(req);
         self.host_pump();
         r
     }
@@ -318,8 +335,13 @@ impl Sim {
                 osc_adapter_link::record::FEATURE_RAILS
                     | osc_adapter_link::record::FEATURE_ADAPTER_IAP
                     | osc_adapter_link::record::FEATURE_TINYBOOT,
+                osc_host::link::Rails {
+                    present: 0b11,
+                    boot: 0b11,
+                },
             ),
-            out: RecordLog(Vec::new()),
+            out: RecordLog(Vec::new(), [0; osc_host::link::MAX_RESPONSE]),
+            pending: 0..0,
         });
     }
 
@@ -329,7 +351,29 @@ impl Sim {
     pub fn link_send(&mut self, bytes: &[u8]) {
         let h = self.host.as_mut().expect("host attached");
         let rig = self.link.as_mut().expect("link attached");
-        rig.server.on_pipe(bytes, &mut h.bus, &mut rig.out);
+        // The adapter's pipe: the bytes go behind the start of a request
+        // still held, else to the base, clear of the frame on the wire.
+        let held = h.bus.held().map(|f| f.end());
+        let std::ops::Range { mut start, mut end } = rig.pending.clone();
+        if start == end {
+            end = held.map_or(0, |h| h.max(end));
+            start = end;
+        }
+        if end + bytes.len() + 2 > osc_host::pipe::REQUEST_BUFFER_LEN {
+            let partial = h.store.read(start..end);
+            assert!(
+                h.bus
+                    .held()
+                    .is_none_or(|f| f.at > partial.len() + bytes.len() + 2),
+                "no room in the frame store"
+            );
+            h.store.write(0, &partial);
+            (start, end) = (0, partial.len());
+        }
+        h.store.write(end, bytes);
+        end += bytes.len();
+        let taken = rig.server.on_pipe(start..end, &mut h.bus, &mut rig.out);
+        rig.pending = start + taken..end;
         // Wire-silent commands (HostBaud, SetResponseDeadline) terminal
         // inside on_pipe and schedule no wire event, so [`Self::run`] never
         // reaches a pump -- drain the engine here or their records strand.
@@ -366,6 +410,7 @@ impl Sim {
         let h = self.host.as_mut().expect("host attached");
         let rig = self.link.as_mut().expect("link attached");
         rig.out.0.clear();
+        rig.pending = rig.pending.end..rig.pending.end;
         rig.server.reset_session(&mut h.bus);
     }
 
@@ -1041,6 +1086,7 @@ impl Sim {
             }
             Event::HostTxDone => {
                 if let Some(h) = self.host.as_mut() {
+                    h.store.check_in_flight();
                     h.bus.on_tx_complete();
                 }
             }
@@ -1230,9 +1276,9 @@ impl Sim {
             None => tel_sample(n),
         };
         if let Some((from, to)) = t.fault {
-            s.tick.tick_flags &= !tick_flag::FAULT;
+            s.tick.tick_flags -= TickFlags::FAULT;
             if n >= from && n < to {
-                s.tick.tick_flags |= tick_flag::FAULT;
+                s.tick.tick_flags |= TickFlags::FAULT;
             }
         }
         let lane = self.handles[j].lane.snapshot();

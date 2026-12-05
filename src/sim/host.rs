@@ -8,14 +8,20 @@
 //! it hears is marked [`HOST_MARK_LAG_US`] after the break ends (the
 //! adapter's break detector and its service), the deadline schedules
 //! `HostCompare` events, and the TX wire schedules the same
-//! `WireBreak`/`WireData` events a scripted `host_send` would.
+//! `WireBreak`/`WireData` events a scripted `host_send` would. The frame
+//! store stands in for the adapter's request buffer: the wire sends from
+//! it and checks at the last byte that the span did not change.
 
 use std::cell::{Cell, RefCell, UnsafeCell};
+use std::ops::Range;
 use std::rc::Rc;
 use std::vec::Vec;
 
 use osc_host::engine::{HostBus, Terminal};
-use osc_host::traits::{Deadline, Providers, RxRing, TxWire, UsartBaud};
+use osc_host::pipe::REQUEST_BUFFER_LEN;
+use osc_host::traits::{
+    AfterSend, Deadline, FrameStore, Providers, RateRefused, RxRing, TxWire, UsartBaud,
+};
 use osc_servo_abi::baud::BaudRate;
 
 use super::core::{Core, Event, TICKS_PER_US, Talker, break_ticks, byte_ticks};
@@ -82,6 +88,66 @@ impl MarkState {
     }
 }
 
+/// The adapter's request buffer, which the engine sends frames from, and
+/// the span the wire reads with its bytes as they were sent.
+pub struct StoreState {
+    bytes: UnsafeCell<[u8; REQUEST_BUFFER_LEN]>,
+    in_flight: RefCell<Option<(usize, Vec<u8>)>>,
+}
+
+impl StoreState {
+    pub fn new() -> Rc<Self> {
+        Rc::new(Self {
+            bytes: UnsafeCell::new([0; REQUEST_BUFFER_LEN]),
+            in_flight: RefCell::new(None),
+        })
+    }
+
+    /// The bytes at `range`, built from the raw pointer as the adapter's
+    /// provider builds them: a slice covers only the bytes its holder owns.
+    #[allow(clippy::mut_from_ref)]
+    fn slice(&self, range: Range<usize>) -> &mut [u8] {
+        assert!(range.start <= range.end && range.end <= REQUEST_BUFFER_LEN);
+        // SAFETY: in bounds by the assert. Single-threaded harness: each
+        // caller asks for bytes no other live slice covers.
+        unsafe {
+            std::slice::from_raw_parts_mut(
+                self.bytes.get().cast::<u8>().add(range.start),
+                range.len(),
+            )
+        }
+    }
+
+    /// A copy of the bytes at `range`.
+    pub fn read(&self, range: Range<usize>) -> Vec<u8> {
+        self.slice(range).to_vec()
+    }
+
+    /// Writes `bytes` at `at`, as the adapter's USB controller does.
+    pub fn write(&self, at: usize, bytes: &[u8]) {
+        self.slice(at..at + bytes.len()).copy_from_slice(bytes);
+    }
+
+    /// The span's last byte left: its bytes are as they were sent.
+    pub fn check_in_flight(&self) {
+        if let Some((at, bytes)) = self.in_flight.borrow_mut().take() {
+            assert_eq!(
+                self.read(at..at + bytes.len()),
+                bytes,
+                "the bytes of the frame on the wire changed"
+            );
+        }
+    }
+}
+
+pub struct HostStore(pub Rc<StoreState>);
+
+impl FrameStore for HostStore {
+    fn bytes(&mut self, range: Range<usize>) -> &mut [u8] {
+        self.0.slice(range)
+    }
+}
+
 pub struct HostRing(pub Rc<RingState>, pub Rc<MarkState>);
 
 impl RxRing for HostRing {
@@ -145,6 +211,7 @@ impl Deadline for HostDeadline {
 pub struct HostWire {
     core: Rc<RefCell<Core>>,
     baud: Rc<BaudState>,
+    store: Rc<StoreState>,
     /// End tick of the last-scheduled unit; the next unit starts at
     /// `max(cursor, now)`.
     tx_cursor: Cell<u64>,
@@ -162,6 +229,7 @@ impl TxWire for HostWire {
     }
 
     fn send_break(&mut self) {
+        self.store.check_in_flight();
         let baud = self.baud.current();
         let mut c = self.core.borrow_mut();
         let now = c.now();
@@ -184,7 +252,16 @@ impl TxWire for HostWire {
         self.bare_break.set(Some(end));
     }
 
-    fn send(&mut self, span: &[u8]) {
+    // The host ring leaves out the host's own bytes by talker and is never
+    // muted, so the end of a send has no receiver to turn on.
+    fn send(&mut self, span: &[u8], _after: AfterSend) {
+        let at = (span.as_ptr() as usize).wrapping_sub(self.store.bytes.get() as usize);
+        assert!(
+            at + span.len() <= REQUEST_BUFFER_LEN,
+            "a span outside the frame store"
+        );
+        self.store.check_in_flight();
+        *self.store.in_flight.borrow_mut() = Some((at, span.to_vec()));
         // The break heads this frame -- one record, no bare flush.
         let framed = self.bare_break.take().is_some();
         let baud = self.baud.current();
@@ -212,6 +289,7 @@ impl TxWire for HostWire {
     }
 
     fn hold_low(&mut self) {
+        self.store.check_in_flight();
         let mut c = self.core.borrow_mut();
         let now = c.now();
         // Width is unknowable here (instrument pulses are arbitrary): the
@@ -221,6 +299,8 @@ impl TxWire for HostWire {
     }
 
     fn release(&mut self) {
+        // The TX DMA stops here: the span's bytes are free from now on.
+        self.store.check_in_flight();
         let mut c = self.core.borrow_mut();
         let now = c.now();
         if let Some(end) = self.bare_break.take() {
@@ -245,7 +325,7 @@ impl UsartBaud for HostUsart {
         self.0.apply(baud);
     }
 
-    fn apply_raw(&mut self, bps: u32) {
+    fn apply_raw(&mut self, bps: u32) -> Result<(), RateRefused> {
         // The sim's waveform machinery is catalog-rate-quantized; an
         // off-catalog divisor models as the nearest rate (sub-percent
         // detunes are silicon-only physics).
@@ -259,12 +339,14 @@ impl UsartBaud for HostUsart {
         .min_by_key(|r| r.as_hz().abs_diff(bps))
         .unwrap_or_default();
         self.0.apply(nearest);
+        Ok(())
     }
 }
 
 /// The instrument side of the sim host.
 #[cfg(feature = "bench")]
 pub mod bench {
+    use osc_host::link::DRAIN_MAX;
     use osc_host::traits::EdgeCapture;
 
     /// Edge capture has no sim model (hardware-stamped pin transitions are
@@ -273,12 +355,8 @@ pub mod bench {
     pub struct HostEdges;
 
     impl EdgeCapture for HostEdges {
-        fn drain_falls(&mut self, _buf: &mut [u16]) -> usize {
-            0
-        }
-        fn drain_rises(&mut self, _buf: &mut [u16]) -> usize {
-            0
-        }
+        fn drain_falls(&mut self, _out: &mut heapless::Vec<u16, DRAIN_MAX>, _max: usize) {}
+        fn drain_rises(&mut self, _out: &mut heapless::Vec<u16, DRAIN_MAX>, _max: usize) {}
         fn overflow(&self) -> bool {
             false
         }
@@ -294,6 +372,7 @@ impl Providers for SimHostProviders {
     type Deadline = HostDeadline;
     type Tx = HostWire;
     type Baud = HostUsart;
+    type Store = HostStore;
     #[cfg(feature = "bench")]
     type Edges = bench::HostEdges;
 }
@@ -309,6 +388,7 @@ pub struct SimHost {
     pub mark_lag: u64,
     pub deadline: Rc<DeadlineState>,
     pub baud: Rc<BaudState>,
+    pub store: Rc<StoreState>,
     pub events: Vec<HostEvent>,
 }
 
@@ -318,6 +398,7 @@ impl SimHost {
         let marks = MarkState::new();
         let deadline = DeadlineState::new();
         let baud = BaudState::new(rate);
+        let store = StoreState::new();
         let bus = HostBus::new(
             HostRing(ring.clone(), marks.clone()),
             HostDeadline {
@@ -327,11 +408,13 @@ impl SimHost {
             HostWire {
                 core: core.clone(),
                 baud: baud.clone(),
+                store: store.clone(),
                 tx_cursor: Cell::new(0),
                 bare_break: Cell::new(None),
                 low_since: Cell::new(None),
             },
             HostUsart(baud.clone()),
+            HostStore(store.clone()),
             rate,
         );
         Self {
@@ -341,6 +424,7 @@ impl SimHost {
             mark_lag: HOST_MARK_LAG_US * TICKS_PER_US,
             deadline,
             baud,
+            store,
             events: Vec::new(),
         }
     }

@@ -8,8 +8,8 @@
 
 use osc_integration::WholeTable;
 use osc_integration::plant::{FakeIo, RL_VBUS, RlPlant, duty_of, kernel, rl_motor, seed};
+use osc_servo_abi::table::telemetry::{FaultFlags, LimitFlags};
 use osc_servo_abi::units::ms_ticks;
-use osc_servo_core::kernel::phases::loops::limits::flag;
 use osc_servo_core::{Kernel, Mode, Shared, StallResponse};
 
 const MID: u16 = 2050;
@@ -124,11 +124,11 @@ fn i_lim(sh: &Shared) -> u16 {
     sh.table.with_table(|t| t.telemetry.estimates.i_lim_counts)
 }
 
-fn flags(sh: &Shared) -> u8 {
+fn flags(sh: &Shared) -> LimitFlags {
     sh.table.with_table(|t| t.telemetry.state.limit_flags)
 }
 
-fn faults(sh: &Shared) -> u8 {
+fn faults(sh: &Shared) -> FaultFlags {
     sh.table.with_table(|t| t.telemetry.common.fault_flags)
 }
 
@@ -141,7 +141,7 @@ fn fold_tick(f: &Family, frac: u32, cap: u16) -> Option<u32> {
     let (mut k, mut p) = locked(&sh, f.r_q12, f.duty_at(frac));
     (0..(STALL_MS + SETTLE_MS) * MS).find(|_| {
         run(&mut k, &sh, &mut p, 1);
-        flags(&sh) & flag::YIELD != 0
+        flags(&sh).intersects(LimitFlags::YIELD)
     })
 }
 
@@ -162,12 +162,12 @@ fn press_over_the_yield_current_trips_under_it_never() {
         let (mut k, mut p) = locked(&sh, f.r_q12, f.duty_at(under));
         run(&mut k, &sh, &mut p, 2 * (STALL_MS + SETTLE_MS) * MS);
         assert_eq!(
-            flags(&sh) & flag::YIELD,
-            0,
+            flags(&sh) & LimitFlags::YIELD,
+            LimitFlags::empty(),
             "{what}: tripped under the yield current"
         );
         assert_eq!(i_lim(&sh), f.cap, "{what}");
-        assert_eq!(faults(&sh), 0, "{what}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "{what}");
     }
 }
 
@@ -220,10 +220,10 @@ fn permit_lifts_the_press_not_the_cap() {
             );
             r.extend(run(&mut k, &sh, &mut p, 250 * MS));
         }
-        assert_eq!(faults(&sh), 0, "{what}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "{what}");
         assert_eq!(
-            flags(&sh) & (flag::YIELD | flag::PERMIT),
-            flag::PERMIT,
+            flags(&sh) & (LimitFlags::YIELD | LimitFlags::PERMIT),
+            LimitFlags::PERMIT,
             "{what}"
         );
         assert_eq!(i_lim(&sh), f.cap, "{what}");

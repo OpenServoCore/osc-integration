@@ -15,10 +15,11 @@ use osc_integration::sim::{
     DEV_V006_DEFAULTS as DEFAULTS, DEV_V006_PROTECTION as PROTECTION, DEV_V006_SENSE as SENSE,
     DEV_V006_SENSE_EXT as SENSE_EXT,
 };
+use osc_servo_abi::table::telemetry::{FaultCode, FaultFlags, LimitFlags};
+use osc_servo_core::board::protection_seed_from_sense;
 use osc_servo_core::estimator::thermal::{NtcCfg, ThermCfg, WindingTherm, ntc_cc};
 use osc_servo_core::kernel::DECIM_MED;
-use osc_servo_core::kernel::phases::loops::faults::{BIT_CONFIG, CODE_CONFIG};
-use osc_servo_core::{ImageState, Kernel, Mode, MotorCmd, ProtectionSeed, Shared};
+use osc_servo_core::{ImageState, Kernel, Mode, MotorCmd, Shared};
 
 /// The set of record's speed ceiling, c/s: the maker's 600 deg/s at
 /// 4.8 V derated by 2/3, on the set's 20.13 counts per degree, 8050.65
@@ -26,16 +27,13 @@ use osc_servo_core::{ImageState, Kernel, Mode, MotorCmd, ProtectionSeed, Shared}
 const CEILING_CPS: f64 = 8050.0;
 /// The scorecard's test speed, the move speed these pins run at.
 const MOVE_CPS: u16 = 1500;
-/// `limit_flags` bits the design assigns from the two retired ones.
-const FLAG_SPEED: u8 = 1 << 4;
-const FLAG_UNSET: u8 = 1 << 5;
 
-fn faults(sh: &Shared) -> (u8, u8) {
+fn faults(sh: &Shared) -> (FaultFlags, FaultCode) {
     sh.table
         .with_table(|t| (t.telemetry.common.fault_flags, t.telemetry.state.fault_code))
 }
 
-fn limit_flags(sh: &Shared) -> u8 {
+fn limit_flags(sh: &Shared) -> LimitFlags {
     sh.table.with_table(|t| t.telemetry.state.limit_flags)
 }
 
@@ -142,12 +140,12 @@ fn current_mode_folds_under_the_speed_ceiling() {
     for _ in 0..12_000 {
         let (omega, _) = run(&mut k, &sh, &mut p, 1)[0];
         peak = peak.max(omega);
-        flagged |= limit_flags(&sh) & FLAG_SPEED != 0;
+        flagged |= limit_flags(&sh).contains(LimitFlags::SPEED);
         if p.out > 3300.0 {
             break;
         }
     }
-    assert_eq!(faults(&sh), (0, 0));
+    assert_eq!(faults(&sh), (FaultFlags::empty(), FaultCode::None));
     assert!(
         peak <= CEILING_CPS,
         "Current mode at the cap peaks at {peak:.0} c/s, over the {CEILING_CPS} ceiling"
@@ -174,7 +172,7 @@ fn velocity_mode_clamps_its_goal_at_the_ceiling() {
     });
     let rows = run(&mut k, &sh, &mut p, 5_000);
     let cruise = rows[3_000..].iter().map(|&(o, _)| o).sum::<f64>() / 2000.0;
-    assert_eq!(faults(&sh), (0, 0));
+    assert_eq!(faults(&sh), (FaultFlags::empty(), FaultCode::None));
     assert!(
         (cruise - CEILING_CPS).abs() <= 0.03 * CEILING_CPS,
         "cruise {cruise:.0} c/s against the {CEILING_CPS} ceiling"
@@ -197,7 +195,7 @@ fn a_zero_move_speed_cruises_at_the_ceiling() {
         .iter()
         .map(|&(o, _)| o)
         .fold(0.0f64, f64::max);
-    assert_eq!(faults(&sh), (0, 0));
+    assert_eq!(faults(&sh), (FaultFlags::empty(), FaultCode::None));
     assert!(
         (0.9 * CEILING_CPS..=1.05 * CEILING_CPS).contains(&peak),
         "a zero move speed peaks at {peak:.0} c/s"
@@ -222,7 +220,10 @@ fn a_servo_with_its_cap_unset_refuses_closed_loop_and_runs_openloop() {
         let (sh, mut p) = record(1500.0, |t| t.config.limits.current_limit_counts = 0);
         let mut k = mg90::kernel();
         run(&mut k, &sh, &mut p, 400);
-        assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "{mode:?}: torque off");
+        assert!(
+            limit_flags(&sh).contains(LimitFlags::UNSET),
+            "{mode:?}: torque off"
+        );
         torque_on(&sh, mode, |t| {
             let l = &mut t.control.lifecycle;
             l.goal_current = 150;
@@ -230,7 +231,11 @@ fn a_servo_with_its_cap_unset_refuses_closed_loop_and_runs_openloop() {
             l.goal_position = 1900;
         });
         let cmds = run(&mut k, &sh, &mut p, 2 * DECIM_MED as u32);
-        assert_eq!(faults(&sh), (BIT_CONFIG, CODE_CONFIG), "{mode:?}");
+        assert_eq!(
+            faults(&sh),
+            (FaultFlags::CONFIG, FaultCode::Config),
+            "{mode:?}"
+        );
         assert!(
             cmds[DECIM_MED as usize..]
                 .iter()
@@ -238,7 +243,10 @@ fn a_servo_with_its_cap_unset_refuses_closed_loop_and_runs_openloop() {
             "{mode:?}: {:?}",
             &cmds[DECIM_MED as usize..]
         );
-        assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "{mode:?}: refused");
+        assert!(
+            limit_flags(&sh).contains(LimitFlags::UNSET),
+            "{mode:?}: refused"
+        );
     }
     let (sh, mut p) = record(1500.0, |t| t.config.limits.current_limit_counts = 0);
     let mut k = mg90::kernel();
@@ -247,7 +255,11 @@ fn a_servo_with_its_cap_unset_refuses_closed_loop_and_runs_openloop() {
         t.control.lifecycle.goal_duty = 5000
     });
     let cmds = run(&mut k, &sh, &mut p, 4_000);
-    assert_eq!(faults(&sh), (0, 0), "OpenLoop");
+    assert_eq!(
+        faults(&sh),
+        (FaultFlags::empty(), FaultCode::None),
+        "OpenLoop"
+    );
     assert!(drives(&cmds), "OpenLoop drives");
     assert!(p.out - 1500.0 > 100.0, "OpenLoop moved to {:.0}", p.out);
 }
@@ -274,7 +286,11 @@ fn a_live_zero_cap_write_stops_a_running_closed_loop() {
             .with_table_mut(|t| t.config.limits.current_limit_counts = 0);
         sh.config_commit_end();
         let cmds = run(&mut k, &sh, &mut p, 3 * DECIM_MED as u32);
-        assert_eq!(faults(&sh), (BIT_CONFIG, CODE_CONFIG), "{mode:?}");
+        assert_eq!(
+            faults(&sh),
+            (FaultFlags::CONFIG, FaultCode::Config),
+            "{mode:?}"
+        );
         assert!(
             cmds[2 * DECIM_MED as usize..]
                 .iter()
@@ -293,7 +309,7 @@ fn a_live_zero_cap_write_stops_a_running_closed_loop() {
 fn the_factory_block_refuses_current_mode_and_runs_openloop() {
     let sh = Shared::new();
     sh.table
-        .seed_config_defaults(&DEFAULTS, &ProtectionSeed::from_sense(&PROTECTION, &SENSE));
+        .seed_config_defaults(&DEFAULTS, &protection_seed_from_sense(&PROTECTION, &SENSE));
     sh.table
         .seed_calib_sense(&SENSE, &SENSE_EXT, TIMING.pwm_arr);
     sh.table.seed_current_bias(BIAS);
@@ -316,7 +332,11 @@ fn the_factory_block_refuses_current_mode_and_runs_openloop() {
         t.control.lifecycle.torque_enable = true;
     });
     let cmds = run(&sh, 1_000);
-    assert_eq!(faults(&sh), (0, 0), "OpenLoop");
+    assert_eq!(
+        faults(&sh),
+        (FaultFlags::empty(), FaultCode::None),
+        "OpenLoop"
+    );
     assert!(
         cmds.iter()
             .any(|c| matches!(c, MotorCmd::Drive { ticks, .. } if *ticks != 0)),
@@ -333,7 +353,11 @@ fn the_factory_block_refuses_current_mode_and_runs_openloop() {
         t.control.lifecycle.torque_enable = true;
     });
     let cmds = run(&sh, 1_000);
-    assert_eq!(faults(&sh), (BIT_CONFIG, CODE_CONFIG), "Current mode");
+    assert_eq!(
+        faults(&sh),
+        (FaultFlags::CONFIG, FaultCode::Config),
+        "Current mode"
+    );
     assert!(
         cmds[DECIM_MED as usize..]
             .iter()

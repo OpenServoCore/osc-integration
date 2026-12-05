@@ -84,7 +84,7 @@ fn moves(seed: u64) -> Vec<(i32, Move)> {
             let m = Move {
                 cruise: median(&mut cruise),
                 stop: stop.expect("the rotor stops"),
-                faults: sh.table.with_table(|t| t.telemetry.common.fault_flags),
+                faults: (sh.table.with_table(|t| t.telemetry.common.fault_flags)).bits(),
             };
             (goal, m)
         })

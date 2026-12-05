@@ -13,10 +13,8 @@ use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::plant::FakeIo;
 use osc_servo_abi::table::config::addr::limits::DRIVE_POLARITY;
-use osc_servo_core::kernel::phases::loops::faults::{
-    BIT_OVER_CURRENT, CODE_CONFIG, CODE_NONE, CODE_POSITION_ERROR, CODE_STALL,
-};
-use osc_servo_core::kernel::phases::loops::limits::flag;
+use osc_servo_abi::table::telemetry::LimitFlags;
+use osc_servo_abi::table::telemetry::{FaultCode, FaultFlags};
 use osc_servo_core::kernel::{DECIM_MED, TICK_HZ as KERNEL_HZ};
 use osc_servo_core::{
     ControlLifecycle, ControlTable, Kernel, Mode, MotorCmd, Shared, StallResponse,
@@ -107,15 +105,15 @@ impl Servo {
         self.p.sensed()
     }
 
-    fn code(&self) -> u8 {
+    fn code(&self) -> FaultCode {
         self.sh.table.with_table(|t| t.telemetry.state.fault_code)
     }
 
-    fn limit_flags(&self) -> u8 {
+    fn limit_flags(&self) -> LimitFlags {
         self.sh.table.with_table(|t| t.telemetry.state.limit_flags)
     }
 
-    fn fault_flags(&self) -> u8 {
+    fn fault_flags(&self) -> FaultFlags {
         self.sh.table.with_table(|t| t.telemetry.common.fault_flags)
     }
 
@@ -155,7 +153,7 @@ fn a_position_move_runs_to_its_goal() {
         s.run(100 * MS);
         s.control(|c| c.goal_position = goal);
         s.run(1000 * MS);
-        assert_eq!(s.code(), CODE_NONE, "goal {goal}");
+        assert_eq!(s.code(), FaultCode::None, "goal {goal}");
         assert!(
             (s.pos() - goal as f64).abs() <= 20.0,
             "goal {goal}: {}",
@@ -202,8 +200,8 @@ fn profile(t: f64, d: f64, v: f64, a: f64) -> f64 {
 fn a_reversed_motor_runs_to_its_stop_and_a_timer_latches() {
     const STEP: i32 = 200;
     for (mode, code) in [
-        (Mode::Position, CODE_POSITION_ERROR),
-        (Mode::Velocity, CODE_STALL),
+        (Mode::Position, FaultCode::PositionError),
+        (Mode::Velocity, FaultCode::Stall),
     ] {
         for dir in [1i32, -1] {
             let stop = if dir > 0 { STOPS.0 } else { STOPS.1 };
@@ -258,14 +256,21 @@ fn a_reversed_motor_runs_to_its_stop_and_a_timer_latches() {
                                 pressed += 1;
                             }
                         }
-                        s.code() != CODE_NONE
+                        s.code() != FaultCode::None
                     })
                     .unwrap_or_else(|| panic!("{case}: never latched"));
                 let at_stop =
                     at_stop.unwrap_or_else(|| panic!("{case}: latched short of the stop"));
                 assert_eq!(s.code(), code, "{case}");
-                assert_eq!(s.fault_flags() & BIT_OVER_CURRENT, 0, "{case}");
-                assert!(s.limit_flags() & flag::ENDSTOP != 0, "{case}: no wall");
+                assert_eq!(
+                    s.fault_flags() & FaultFlags::OVER_CURRENT,
+                    FaultFlags::empty(),
+                    "{case}"
+                );
+                assert!(
+                    s.limit_flags().intersects(LimitFlags::ENDSTOP),
+                    "{case}: no wall"
+                );
                 assert!((s.p.out - stop).abs() <= 2.0, "{case}: at {:.1}", s.p.out);
                 assert!(at_stop <= 500 * MS, "{case}: {at_stop} ticks to the stop");
                 let held = latch - at_stop;
@@ -308,7 +313,7 @@ fn a_reversed_motor_runs_to_its_stop_and_a_timer_latches() {
 /// `yield_current_counts`, YIELD set, drive on and no fault, to 3 s.
 #[test]
 fn a_reversed_motor_under_yield_holds_its_stop_once_folded() {
-    for (error_ms, code) in [(500, CODE_POSITION_ERROR), (2000, CODE_NONE)] {
+    for (error_ms, code) in [(500, FaultCode::PositionError), (2000, FaultCode::None)] {
         for dir in [1i32, -1] {
             let stop = if dir > 0 { STOPS.0 } else { STOPS.1 };
             for seed in 1..=SEEDS {
@@ -327,12 +332,15 @@ fn a_reversed_motor_under_yield_holds_its_stop_once_folded() {
                 let mut folded = false;
                 for _ in 0..3000 * MS {
                     s.tick();
-                    folded |= s.limit_flags() & flag::YIELD != 0;
+                    folded |= s.limit_flags().intersects(LimitFlags::YIELD);
                 }
                 assert_eq!(s.code(), code, "{case}");
                 assert!((s.p.out - stop).abs() <= 2.0, "{case}: at {:.1}", s.p.out);
-                if code == CODE_NONE {
-                    assert!(s.limit_flags() & flag::YIELD != 0, "{case}: no fold");
+                if code == FaultCode::None {
+                    assert!(
+                        s.limit_flags().intersects(LimitFlags::YIELD),
+                        "{case}: no fold"
+                    );
                     let i_lim =
                         s.sh.table
                             .with_table(|t| t.telemetry.estimates.i_lim_counts);
@@ -378,7 +386,7 @@ fn a_load_under_the_limit_sags_and_is_pulled_back() {
                     let case = format!("J x{inertia} load {load} at {let_go_ms} ms seed {seed}");
                     assert!(sag > 12.0, "{case}: no sag ({sag:.1})");
                     assert!(sag <= 92.0, "{case}: sag {sag:.1}");
-                    assert_eq!(s.code(), CODE_NONE, "{case}: sag {sag:.1}");
+                    assert_eq!(s.code(), FaultCode::None, "{case}: sag {sag:.1}");
                     assert!((s.p.out - MID).abs() <= 3.0 * PER_DEG, "{case}: fell");
                 }
             }
@@ -411,13 +419,13 @@ fn a_load_at_the_limit_gives_way_to_the_press() {
                         sag = sag.max((s.p.out - MID) * load.signum());
                     }
                     let case = format!("J x{inertia} load {load} at {let_go_ms} ms seed {seed}");
-                    assert_eq!(s.code(), CODE_NONE, "{case}: sag {sag:.1}");
+                    assert_eq!(s.code(), FaultCode::None, "{case}: sag {sag:.1}");
                     assert!(s.p.omega == 0.0, "{case}: not at rest");
                     assert!(sag <= 7.0 * PER_DEG, "{case}: sag {sag:.1}");
-                    let folded = |s: &Servo| s.limit_flags() & flag::YIELD != 0;
+                    let folded = |s: &Servo| s.limit_flags().intersects(LimitFlags::YIELD);
                     s.until(400 * MS, folded)
                         .unwrap_or_else(|| panic!("{case}: the press never folded"));
-                    assert_eq!(s.code(), CODE_NONE, "{case}: at the fold");
+                    assert_eq!(s.code(), FaultCode::None, "{case}: at the fold");
                 }
             }
         }
@@ -445,7 +453,7 @@ fn a_locked_rotor_latches_stall_on_either_wiring() {
                 s.run(1500 * MS);
                 assert_eq!(
                     s.code(),
-                    CODE_STALL,
+                    FaultCode::Stall,
                     "{mode:?} {dir} swapped {swapped}: the stall timer"
                 );
             }
@@ -468,7 +476,7 @@ fn a_polarity_write_runs_closed_loop_as_written() {
         c.torque_enable = true;
     });
     s.run(1000 * MS);
-    assert_eq!(s.code(), CODE_NONE);
+    assert_eq!(s.code(), FaultCode::None);
     assert!((s.pos() - (MID + 200.0)).abs() <= 20.0, "{}", s.pos());
 }
 
@@ -497,10 +505,10 @@ fn a_hand_tuned_nonzero_set_runs_as_written() {
         let mut peak: f64 = 0.0;
         s.until(2000 * MS, |s| {
             peak = peak.max(s.p.i.abs());
-            s.code() != CODE_NONE
+            s.code() != FaultCode::None
         })
         .unwrap_or_else(|| panic!("{case}: never latched"));
-        assert_eq!(s.code(), CODE_POSITION_ERROR, "{case}");
+        assert_eq!(s.code(), FaultCode::PositionError, "{case}");
         assert!((s.p.out - stop).abs() <= 2.0, "{case}: at {:.1}", s.p.out);
         assert!(peak < oc_trip, "{case}: peak {peak:.0}");
         s.run(MS);
@@ -521,7 +529,7 @@ fn a_hand_tuned_nonzero_set_runs_as_written() {
         drove |= matches!(s.k.io.motor.last, Some(MotorCmd::Drive { .. }));
     }
     assert!(drove, "observer gain 0: enabled");
-    assert_ne!(s.code(), CODE_CONFIG, "observer gain 0");
+    assert_ne!(s.code(), FaultCode::Config, "observer gain 0");
 }
 
 /// An OpenLoop drive overpowered by a push mid travel from the enable: the
@@ -542,6 +550,6 @@ fn an_openloop_drive_pushed_back_mid_travel_resumes() {
         s.p.load = 0.0;
         s.until(3000 * MS, |s| (s.pos() - from) * dir as f64 >= 0.0)
             .expect("the drive resumes");
-        assert_eq!(s.code(), CODE_NONE, "{dir}");
+        assert_eq!(s.code(), FaultCode::None, "{dir}");
     }
 }

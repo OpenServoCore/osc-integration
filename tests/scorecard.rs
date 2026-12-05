@@ -29,6 +29,7 @@ use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d::{self, COUNTS_PER_DEG, CURRENT_COUNTS_PER_A};
 use osc_integration::plant::FakeIo;
 use osc_integration::sim::DEV_V006_SENSE;
+use osc_servo_abi::table::telemetry::FaultFlags;
 use osc_servo_core::Kernel;
 
 const TICKS_PER_MS: u32 = 20;
@@ -377,7 +378,11 @@ fn run(segs: Vec<Seg>, center: i32, seed: u64) -> Capture {
         });
     }
     let faults = sh.table.with_table(|t| t.telemetry.common.fault_flags);
-    assert_eq!(faults, 0, "seed {seed}: the capture faulted");
+    assert_eq!(
+        faults,
+        FaultFlags::empty(),
+        "seed {seed}: the capture faulted"
+    );
     let mut idle: Vec<f64> = out
         .iter()
         .flat_map(|s| &s.rows)

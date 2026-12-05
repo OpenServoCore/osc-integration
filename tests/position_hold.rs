@@ -20,9 +20,9 @@
 use osc_integration::WholeTable;
 use osc_integration::mg90::{self, B, FC, Mg90, Rng, SIGMA_RAW, TICK_HZ};
 use osc_integration::plant::FakeIo;
+use osc_servo_abi::table::telemetry::{FaultFlags, LimitFlags};
 use osc_servo_core::adc::{ADC_WIDE_SHIFT, ADC_WIDE_SLOTS};
 use osc_servo_core::kernel::DECIM_MED;
-use osc_servo_core::kernel::phases::loops::limits::flag;
 use osc_servo_core::pos_lut::{GRID, POINTS};
 use osc_servo_core::{ControlTable, Kernel, MotorCmd, Shared, StallResponse};
 
@@ -249,7 +249,7 @@ impl Session {
         }
         h.spread = hi - lo;
         h.err = self.p.sensed() - goal as f64;
-        h.faults = self.sh.table.with_table(|t| t.telemetry.common.fault_flags);
+        h.faults = (self.sh.table.with_table(|t| t.telemetry.common.fault_flags)).bits();
         h
     }
 }
@@ -351,8 +351,8 @@ fn hold_never_trips_the_stall_detector() {
                 t.telemetry.common.fault_flags,
             )
         });
-        assert_eq!(faults, 0, "faulted in the hold");
-        assert_eq!(flags & flag::CEILING, 0, "pinned in the hold");
+        assert_eq!(faults, FaultFlags::empty(), "faulted in the hold");
+        assert!(!flags.intersects(LimitFlags::CEILING), "pinned in the hold");
     }
     assert!((s.p.sensed() - goal as f64).abs() <= DEADBAND as f64);
 }

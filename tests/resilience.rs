@@ -448,7 +448,7 @@ fn rescue_pulse_drops_to_500k() {
     // Volatile: the config register still reads the operational baud.
     assert_eq!(
         sim.servo_table(s, |t| t.config.common.baud_rate_idx),
-        BaudRate::B1000000.as_idx()
+        BaudRate::B1000000
     );
 
     // A ping at the operational 1M baud now mismatches the 0.5M servo -> no reply.
@@ -525,7 +525,8 @@ fn short_break_is_not_rescue(baud_idx: u8) {
     assert_eq!(d.framing_drop_count, 0);
     // No false rescue: the operational baud is unchanged.
     assert_eq!(
-        sim.servo_table(s, |t| t.config.common.baud_rate_idx),
+        sim.servo_table(s, |t| t.config.common.baud_rate_idx)
+            .as_idx(),
         baud_idx
     );
 }

@@ -87,7 +87,7 @@ fn holds(load: f64, seed: u64, hold_ms: u32) -> Vec<(i32, Hold)> {
                 err: median(&mut errs),
                 i_mean: i.iter().sum::<f64>() / i.len() as f64,
                 braked,
-                faults: sh.table.with_table(|t| t.telemetry.common.fault_flags),
+                faults: (sh.table.with_table(|t| t.telemetry.common.fault_flags)).bits(),
             };
             (goal, h)
         })

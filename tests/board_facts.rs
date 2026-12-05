@@ -7,9 +7,7 @@ use osc_integration::sim::{RamStore, Sim, Source, WireFrame, assert_valid, instr
 use osc_protocol::wire::{Opcode, ResultCode};
 use osc_servo_abi::table::calib::addr::motor::R_Q12;
 use osc_servo_abi::table::{CALIB_BASE_ADDR, ControlTable};
-use osc_servo_abi::table::{
-    addr::telemetry::common::STATUS_FLAGS, telemetry::STATUS_FLAG_CALIB_DEFAULTS,
-};
+use osc_servo_abi::table::{addr::telemetry::common::STATUS_FLAGS, telemetry::StatusFlags};
 use osc_servo_core::BaudRate;
 use osc_servo_core::persist::{CALIB_LEN, Slot};
 use toml::de::{DeTable, DeValue};
@@ -172,7 +170,11 @@ fn a_calib_image_saved_before_the_board_facts_block_loads_with_them() {
     let mut sim = Sim::new(BaudRate::B1000000);
     sim.add_servo_with_store(ID, store);
     let flags = read_at(&mut sim, STATUS_FLAGS, 1, "status_flags")[0];
-    assert_eq!(flags & STATUS_FLAG_CALIB_DEFAULTS, 0, "the image loaded");
+    assert_eq!(
+        flags & StatusFlags::CALIB_DEFAULTS.bits(),
+        0,
+        "the image loaded"
+    );
     assert_eq!(read_at(&mut sim, R_Q12, 2, "r_q12"), 4016u16.to_le_bytes());
     assert_publishes_the_board_file(&mut sim);
 }

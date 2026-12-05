@@ -9,7 +9,7 @@ use osc_servo_abi::table::BURST_BASE_ADDR;
 use osc_servo_abi::table::burst::addr::window::{
     BURST_CHANS_ECHO, BURST_FRAME_LEN, BURST_SAMPLES_LEN,
 };
-use osc_servo_abi::table::burst::{PAGE_SAMPLES, PAGES, chans, dir, frame_len, page_span, state};
+use osc_servo_abi::table::burst::{BurstChans, PAGE_SAMPLES, PAGES, dir, page_span, state};
 use osc_servo_abi::table::control::addr::burst::{
     BURST_ARM, BURST_CHANS, BURST_DUTY_Q15, BURST_PAGE,
 };
@@ -145,11 +145,14 @@ fn burst_chans_past_the_extras_is_validation(baud_idx: u8) {
         ID5,
         Opcode::Write,
         0,
-        &write_args(BURST_CHANS, &[chans::ALL + 1]),
+        &write_args(BURST_CHANS, &[BurstChans::all().bits() + 1]),
     ));
     let (inst, _) = status(sole_reply(&sim.run()));
     assert_eq!(inst.result(), Some(ResultCode::Validation));
-    assert_eq!(sim.servo_table(s, |t| t.control.burst.burst_chans), 0);
+    assert_eq!(
+        sim.servo_table(s, |t| t.control.burst.burst_chans),
+        BurstChans::empty()
+    );
 
     // The byte behind it is alignment, reserved like the tail it came from.
     sim.host_send(&instruction(
@@ -162,7 +165,7 @@ fn burst_chans_past_the_extras_is_validation(baud_idx: u8) {
     assert_eq!(inst.result(), Some(ResultCode::Access));
 
     // Every legal mask lands.
-    for mask in 0..=chans::ALL {
+    for mask in 0..=BurstChans::all().bits() {
         sim.host_send(&instruction(
             ID5,
             Opcode::Write,
@@ -171,7 +174,10 @@ fn burst_chans_past_the_extras_is_validation(baud_idx: u8) {
         ));
         let (inst, _) = status(sole_reply(&sim.run()));
         assert_eq!(inst.result(), Some(ResultCode::Ok), "chans {mask}");
-        assert_eq!(sim.servo_table(s, |t| t.control.burst.burst_chans), mask);
+        assert_eq!(
+            sim.servo_table(s, |t| t.control.burst.burst_chans),
+            BurstChans::from_bits_retain(mask)
+        );
     }
 }
 
@@ -253,14 +259,14 @@ fn one_read_returns_the_page_and_the_header(baud_idx: u8) {
 fn header_read_carries_the_frame_words(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
-    let mask = chans::VMOTOR_A | chans::VBUS;
+    let mask = BurstChans::VMOTOR_A | BurstChans::VBUS;
     sim.servo_table_mut(s, |t| {
         let w = &mut t.burst.window;
         w.burst_samples_len = (PAGES * PAGE_SAMPLES) as u16;
         w.burst_step_index = 480;
         w.burst_restore_dir = dir::DOWN;
         w.burst_chans_echo = mask;
-        w.burst_frame_len = frame_len(mask);
+        w.burst_frame_len = mask.frame_len();
     });
 
     let count = BURST_FRAME_LEN + 1 - BURST_SAMPLES_LEN;
@@ -277,7 +283,7 @@ fn header_read_carries_the_frame_words(baud_idx: u8) {
     assert_eq!(u16::from_le_bytes([payload[0], payload[1]]), 960);
     assert_eq!(u16::from_le_bytes([payload[2], payload[3]]), 480);
     assert_eq!(payload[9], dir::DOWN);
-    assert_eq!((payload[10], payload[11]), (mask, 3));
+    assert_eq!((payload[10], payload[11]), (mask.bits(), 3));
 }
 
 #[apply(matrix)]
@@ -306,7 +312,7 @@ fn step_and_arm_commit_in_one_instant(baud_idx: u8) {
     // committed arm over a stale duty or mask would capture the wrong run.
     for (addr, data) in [
         (BURST_DUTY_Q15, 8520i16.to_le_bytes().to_vec()),
-        (BURST_CHANS, vec![chans::VBUS]),
+        (BURST_CHANS, vec![BurstChans::VBUS.bits()]),
         (BURST_ARM, vec![1]),
     ] {
         sim.host_send(&instruction(
@@ -324,7 +330,7 @@ fn step_and_arm_commit_in_one_instant(baud_idx: u8) {
     };
     assert_eq!(
         sim.servo_table(s, live),
-        (0, 0, 0),
+        (0, BurstChans::empty(), 0),
         "staged writes stay off the live fields"
     );
 
@@ -336,7 +342,7 @@ fn step_and_arm_commit_in_one_instant(baud_idx: u8) {
     ));
     let frames = sim.run();
     assert!(servo_frames(&frames).is_empty());
-    assert_eq!(sim.servo_table(s, live), (8520, chans::VBUS, 1));
+    assert_eq!(sim.servo_table(s, live), (8520, BurstChans::VBUS, 1));
 }
 
 #[apply(matrix)]

@@ -6,6 +6,7 @@ use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d;
 use osc_integration::plant::FakeIo;
+use osc_servo_abi::table::telemetry::FaultFlags;
 use osc_servo_core::kernel::{DECIM_MED, DECIM_SLOW};
 use osc_servo_core::{ControlTable, Kernel, Shared};
 
@@ -90,5 +91,8 @@ fn no_tick_writes_the_boot_reference_reading() {
         tick(&mut k, &sh, &mut p);
         assert_eq!(read(&sh), BOOT, "driven, tick {n}");
     }
-    assert_eq!(sh.table.with_table(|t| t.telemetry.common.fault_flags), 0);
+    assert_eq!(
+        sh.table.with_table(|t| t.telemetry.common.fault_flags),
+        FaultFlags::empty()
+    );
 }

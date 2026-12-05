@@ -12,9 +12,9 @@ use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d;
 use osc_integration::plant::FakeIo;
+use osc_servo_abi::table::telemetry::FaultCode;
+use osc_servo_abi::table::telemetry::LimitFlags;
 use osc_servo_core::kernel::DECIM_MED;
-use osc_servo_core::kernel::phases::loops::faults::{CODE_NONE, CODE_POSITION_ERROR, CODE_STALL};
-use osc_servo_core::kernel::phases::loops::limits::flag;
 use osc_servo_core::{ControlTable, Kernel, MotorCmd, Shared, StallResponse};
 
 const MS: u32 = 20;
@@ -83,14 +83,14 @@ impl Hold {
         })
     }
 
-    fn code(&self) -> u8 {
+    fn code(&self) -> FaultCode {
         self.sh.table.with_table(|t| t.telemetry.state.fault_code)
     }
 
     fn yielded(&self) -> bool {
         self.sh
             .table
-            .with_table(|t| t.telemetry.state.limit_flags & flag::YIELD != 0)
+            .with_table(|t| t.telemetry.state.limit_flags.intersects(LimitFlags::YIELD))
     }
 
     fn i_lim(&self) -> u16 {
@@ -147,16 +147,16 @@ fn a_yielded_hold_sags_past_the_error_with_torque_on_and_climbs_back() {
                 });
             let fold = h
                 .until(stall_ticks + 500 * MS, |h| {
-                    h.yielded() || h.code() != CODE_NONE
+                    h.yielded() || h.code() != FaultCode::None
                 })
                 .unwrap_or_else(|| panic!("{case}: the press never folded"));
-            assert_eq!(h.code(), CODE_NONE, "{case}: at the fold");
+            assert_eq!(h.code(), FaultCode::None, "{case}: at the fold");
             assert!(fold >= stall_ticks, "{case}: folded at {fold}");
             let (mut over, mut sag) = (0, 0.0f64);
             for _ in 0..3000 * MS {
                 h.tick();
                 let at = format!("{case}: err {:.0}", h.err());
-                assert_eq!(h.code(), CODE_NONE, "{at}");
+                assert_eq!(h.code(), FaultCode::None, "{at}");
                 assert!(h.yielded(), "{at}: the fold released");
                 assert_eq!(h.i_lim(), yield_current, "{at}");
                 assert!(h.driving(), "{at}: {:?}", h.k.io.motor.last);
@@ -172,7 +172,7 @@ fn a_yielded_hold_sags_past_the_error_with_torque_on_and_climbs_back() {
             let mut errs = Vec::new();
             for _ in 0..500 * MS {
                 h.tick();
-                assert_eq!(h.code(), CODE_NONE, "{case}: climbing back");
+                assert_eq!(h.code(), FaultCode::None, "{case}: climbing back");
                 errs.push(h.err());
             }
             errs.sort_by(f64::total_cmp);
@@ -200,10 +200,10 @@ fn a_hold_over_the_yield_current_latches_stall_under_fault() {
             let latch = h
                 .until(stall_ticks + 500 * MS, |h| {
                     assert!(!h.yielded(), "folded under Fault");
-                    h.code() != CODE_NONE
+                    h.code() != FaultCode::None
                 })
                 .unwrap_or_else(|| panic!("{case}: never latched"));
-            assert_eq!(h.code(), CODE_STALL, "{case}");
+            assert_eq!(h.code(), FaultCode::Stall, "{case}");
             assert!(latch >= stall_ticks, "{case}: latched at {latch}");
             h.run(MS);
             assert!(!h.driving(), "{case}: driving after the latch");
@@ -237,10 +237,10 @@ fn a_hold_capped_under_the_yield_current_latches_position_error() {
                     if h.lag() > error_counts {
                         over.get_or_insert(n);
                     }
-                    h.code() != CODE_NONE
+                    h.code() != FaultCode::None
                 })
                 .unwrap_or_else(|| panic!("{case}: never latched"));
-            assert_eq!(h.code(), CODE_POSITION_ERROR, "{case}");
+            assert_eq!(h.code(), FaultCode::PositionError, "{case}");
             let due = over.unwrap_or_else(|| panic!("{case}: never over")) + error_ticks;
             assert!(
                 latch.abs_diff(due) <= 2 * DECIM_MED as u32,

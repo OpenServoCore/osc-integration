@@ -22,6 +22,7 @@
 //! bench's reading of it instead.
 
 use osc_integration::WholeTable;
+use osc_servo_abi::table::telemetry::FaultFlags;
 use std::f64::consts::{PI, TAU};
 
 use osc_integration::mg90::{self, Motor, TAU_E};
@@ -153,7 +154,11 @@ fn burst(plant: Plant, n: u16, periods: usize, cfg: impl FnOnce(&mut ControlTabl
             continue;
         }
         sh.table.with_table(|t| {
-            assert_eq!(t.telemetry.common.fault_flags, 0, "a fault under the burst");
+            assert_eq!(
+                t.telemetry.common.fault_flags,
+                FaultFlags::empty(),
+                "a fault under the burst"
+            );
             rows.theta
                 .push(t.telemetry.estimates.theta_hat_q16 as f64 / 65536.0);
             rows.omega
@@ -636,7 +641,7 @@ fn move_peaks(seed: u64) -> Vec<f64> {
     }
     assert_eq!(
         sh.table.with_table(|t| t.telemetry.common.fault_flags),
-        0,
+        FaultFlags::empty(),
         "a fault over the moves"
     );
     peaks

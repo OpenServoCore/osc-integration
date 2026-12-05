@@ -25,8 +25,8 @@ use osc_protocol::tel::StreamFrame;
 use osc_protocol::wire::{Inst, Opcode, ResultCode};
 use osc_servo_abi::table::control::addr::lifecycle::GOAL_DUTY;
 use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
+use osc_servo_abi::table::telemetry::TickFlags;
 use osc_servo_abi::table::telemetry::addr::{estimates, tick};
-use osc_servo_abi::table::telemetry::tick_flag;
 use osc_servo_core::BaudRate;
 use osc_servo_core::TelemetryTick;
 use osc_servo_core::tel::{Chunk, Chunks, STREAM_HDR};
@@ -445,7 +445,7 @@ fn burst_alert_is_the_first_rows_fault() {
         .map(|i| {
             let mut s = tel_sample(i);
             if faulted.contains(&i) {
-                s.tick.tick_flags |= tick_flag::FAULT;
+                s.tick.tick_flags |= TickFlags::FAULT;
             }
             s
         })
@@ -550,9 +550,9 @@ fn track(len: u16) -> Vec<TelSample> {
                 vbus_raw: 2000 + i,
                 ntc_raw: 1500 + i,
                 tick_flags: if i.is_multiple_of(3) {
-                    0
+                    TickFlags::empty()
                 } else {
-                    tick_flag::I_VALID
+                    TickFlags::I_VALID
                 },
                 ..Default::default()
             },

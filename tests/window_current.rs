@@ -10,7 +10,7 @@ use osc_integration::WholeTable;
 use osc_integration::mg90::{self, Mg90};
 use osc_integration::mg90_d;
 use osc_integration::plant::FakeIo;
-use osc_servo_abi::table::telemetry::tick_flag;
+use osc_servo_abi::table::telemetry::{FaultFlags, TickFlags};
 use osc_servo_core::kernel::DECIM_MED;
 use osc_servo_core::{Kernel, Mode, Shared};
 
@@ -52,13 +52,13 @@ fn held(goal: i16) -> (f64, f64) {
         let (i, flags) = sh
             .table
             .with_table(|t| (t.telemetry.tick.i_tick_counts, t.telemetry.tick.tick_flags));
-        if flags & tick_flag::I_VALID != 0 {
+        if flags.intersects(TickFlags::I_VALID) {
             read += i as f64;
             rows += 1;
         }
     }
     let faults = sh.table.with_table(|t| t.telemetry.common.fault_flags);
-    assert_eq!(faults, 0, "goal {goal}");
+    assert_eq!(faults, FaultFlags::empty(), "goal {goal}");
     assert!(rows >= 1900, "goal {goal}: {rows} read rows of 2000");
     (winding / 2000.0, read / rows as f64)
 }
@@ -140,8 +140,8 @@ fn cruise(slope: f64) -> Vec<Half> {
                     tk.tick_flags,
                 )
             });
-            h.valid &= flags & (tick_flag::I_VALID | tick_flag::V_VALID)
-                == tick_flag::I_VALID | tick_flag::V_VALID;
+            h.valid &= flags & (TickFlags::I_VALID | TickFlags::V_VALID)
+                == TickFlags::I_VALID | TickFlags::V_VALID;
             let width = duty.unsigned_abs() as i64;
             h.v += width as f64 * vdiff as f64 / arr as f64;
             h.fw += i as f64;

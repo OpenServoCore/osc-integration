@@ -11,7 +11,7 @@ use osc_servo_abi::table::calib::addr::thermal::TH_RISE_Q016;
 use osc_servo_abi::table::calib::addr::timing::TICK_HZ;
 use osc_servo_abi::table::config::addr::common::RESPONSE_DEADLINE_US;
 use osc_servo_abi::table::control::addr::lifecycle::TORQUE_ENABLE;
-use osc_servo_abi::table::telemetry::STATUS_FLAG_UNSAVED;
+use osc_servo_abi::table::telemetry::StatusFlags;
 use osc_servo_abi::table::telemetry::addr::common::STATUS_FLAGS;
 use osc_servo_abi::table::{CALIB_BASE_ADDR, CONFIG_BASE_ADDR, ControlTable};
 use osc_servo_core::persist::{CALIB_LEN, CONFIG_LEN, CalibImage, Image, Slot};
@@ -84,7 +84,7 @@ fn save_persists_the_live_regions_and_clears_dirty(baud_idx: u8) {
 
     write_ok(&mut sim, ID5, RESPONSE_DEADLINE_US, &200u16.to_le_bytes());
     assert_eq!(
-        read_byte(&mut sim, ID5, STATUS_FLAGS) & STATUS_FLAG_UNSAVED,
+        read_byte(&mut sim, ID5, STATUS_FLAGS) & StatusFlags::UNSAVED.bits(),
         1
     );
 
@@ -94,7 +94,7 @@ fn save_persists_the_live_regions_and_clears_dirty(baud_idx: u8) {
     assert!(payload.is_empty());
     assert_eq!(store.saves(), 1);
     assert_eq!(
-        read_byte(&mut sim, ID5, STATUS_FLAGS) & STATUS_FLAG_UNSAVED,
+        read_byte(&mut sim, ID5, STATUS_FLAGS) & StatusFlags::UNSAVED.bits(),
         0
     );
 
@@ -130,7 +130,7 @@ fn save_failure_nacks_hardware_and_stays_dirty(baud_idx: u8) {
     let (inst, _) = status(sole_reply(&frames));
     assert_eq!(inst.result(), Some(ResultCode::Hardware));
     assert_eq!(
-        read_byte(&mut sim, ID5, STATUS_FLAGS) & STATUS_FLAG_UNSAVED,
+        read_byte(&mut sim, ID5, STATUS_FLAGS) & StatusFlags::UNSAVED.bits(),
         1
     );
 }

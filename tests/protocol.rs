@@ -10,7 +10,8 @@ use osc_protocol::wire::{Id, Inst, MgmtOp, Opcode, ResultCode};
 use osc_servo_abi::table::PROFILE_BASE_ADDR;
 use osc_servo_abi::table::config::addr::common::{BAUD_RATE_IDX, ID};
 use osc_servo_abi::table::control::addr::lifecycle::TORQUE_ENABLE;
-use osc_servo_abi::table::profile::span_word;
+use osc_servo_abi::table::profile::SpanWord;
+use osc_servo_abi::table::telemetry::FaultFlags;
 use osc_servo_core::{BaudRate, Reboot};
 use rstest::rstest;
 use rstest_reuse::apply;
@@ -541,7 +542,10 @@ fn profile_read_gathers_configured_spans(baud_idx: u8) {
     // Configure slot 0 over the wire (protocol sec 4.2: ordinary WRITEs, no new
     // instruction): model + the fw low byte (3 B at 0x000, odd length -- no
     // parity constraint) then the comms id byte.
-    let words = [span_word(0, 3), span_word(ID, 1)];
+    let words = [
+        SpanWord::new(0, 3).unwrap().to_bits(),
+        SpanWord::new(ID, 1).unwrap().to_bits(),
+    ];
     let mut payload = PROFILE_BASE_ADDR.to_le_bytes().to_vec();
     for w in words {
         payload.extend_from_slice(&w.to_le_bytes());
@@ -642,7 +646,9 @@ fn alert_bit_mirrors_fault_flags(baud_idx: u8) {
     let mut sim = sim(baud_idx);
     let s = sim.add_servo(ID5);
 
-    sim.servo_table_mut(s, |t| t.telemetry.common.fault_flags = 1);
+    sim.servo_table_mut(s, |t| {
+        t.telemetry.common.fault_flags = FaultFlags::OVER_CURRENT
+    });
     sim.host_send(&instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
     let (inst, _) = status(sole_reply(&frames));
@@ -651,7 +657,7 @@ fn alert_bit_mirrors_fault_flags(baud_idx: u8) {
         "ALERT set while fault_flags nonzero (protocol sec 4.3)"
     );
 
-    sim.servo_table_mut(s, |t| t.telemetry.common.fault_flags = 0);
+    sim.servo_table_mut(s, |t| t.telemetry.common.fault_flags = FaultFlags::empty());
     sim.host_send(&instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
     let (inst, _) = status(sole_reply(&frames));

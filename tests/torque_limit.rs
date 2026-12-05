@@ -8,10 +8,10 @@ use osc_integration::plant::{
     FakeIo, RL_R_Q12, RL_VBUS, RlPlant, TIMING, duty_of, kernel, last_cmd, rl_motor, seed,
 };
 use osc_servo_abi::table::control::addr::lifecycle::STALL_PERMIT;
+use osc_servo_abi::table::telemetry::{FaultCode, FaultFlags};
 use osc_servo_abi::units::ms_ticks;
 use osc_servo_core::estimator::window::floor_duty;
 use osc_servo_core::kernel::phases::loops::duty_limit::UP_Q15;
-use osc_servo_core::kernel::phases::loops::faults::{BIT_OVER_CURRENT, BIT_STALL, CODE_STALL};
 use osc_servo_core::{Kernel, Mode, MotorCmd, Shared, StallResponse};
 
 const LIM: u16 = 280;
@@ -112,7 +112,7 @@ fn mean(r: &[(i16, i32)]) -> i32 {
     (r.iter().map(|&(_, i)| i.abs() as i64).sum::<i64>() / r.len() as i64) as i32
 }
 
-fn faults(sh: &Shared) -> u8 {
+fn faults(sh: &Shared) -> FaultFlags {
     sh.table.with_table(|t| t.telemetry.common.fault_flags)
 }
 
@@ -178,7 +178,7 @@ fn assert_holds_at_the_limit(sh: &Shared, r: &[(i16, i32)], what: &str) {
     let (pk, mn) = (peak(r), mean(&r[2_000..]));
     assert!(pk <= lim * 11 / 10, "{what}: peak {pk}");
     assert!((lim * 85 / 100..=lim).contains(&mn), "{what}: mean {mn}");
-    assert_eq!(faults(sh), 0, "{what}");
+    assert_eq!(faults(sh), FaultFlags::empty(), "{what}");
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn openloop_wall_hit_at_speed_recovers_inside_1ms() {
             over.iter().all(|&n| n < hit + 20),
             "over after 1 ms: {over:?}"
         );
-        assert_eq!(faults(&sh), 0);
+        assert_eq!(faults(&sh), FaultFlags::empty());
     }
 }
 
@@ -330,7 +330,7 @@ fn openloop_stall_yields_like_closed_loop() {
             assert_eq!(i_lim(&sh), YIELD, "goal {goal}: released at tick {n}");
         }
         assert!(peak(&r) <= LIM as i32, "goal {goal}: peak {}", peak(&r));
-        assert_eq!(faults(&sh), 0, "goal {goal}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "goal {goal}");
     }
 }
 
@@ -338,11 +338,11 @@ fn openloop_stall_yields_like_closed_loop() {
 fn openloop_stall_faults_on_the_boot_response() {
     for goal in [GOAL_64, -GOAL_64] {
         let sh = stall_rig(StallResponse::Fault);
-        let (k, _) = locked_stall(&sh, goal, |sh| faults(sh) != 0);
-        assert_eq!(faults(&sh), BIT_STALL, "goal {goal}");
+        let (k, _) = locked_stall(&sh, goal, |sh| faults(sh) != FaultFlags::empty());
+        assert_eq!(faults(&sh), FaultFlags::STALL, "goal {goal}");
         assert_eq!(
             sh.table.with_table(|t| t.telemetry.state.fault_code),
-            CODE_STALL
+            FaultCode::Stall
         );
         assert!(matches!(last_cmd(&k), MotorCmd::Disabled), "goal {goal}");
     }
@@ -366,7 +366,7 @@ fn openloop_slew_never_counts_as_a_stall() {
             r.extend(run(&mut k, &sh, &mut p, 1));
         }
         assert!(r.iter().any(|&(d, _)| d == goal), "goal {goal}: reached");
-        assert_eq!(faults(&sh), 0, "goal {goal}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "goal {goal}");
         assert_eq!(i_lim(&sh), LIM, "goal {goal}");
     }
 }
@@ -400,7 +400,7 @@ fn dead_host_stall_trips_within_the_lease() {
         let at = (0..2_000 * MS)
             .find(|_| {
                 run(&mut k, &sh, &mut p, 1);
-                faults(&sh) != 0
+                faults(&sh) != FaultFlags::empty()
             })
             .unwrap_or_else(|| panic!("goal {goal}: never tripped"));
         // the lease holds the timer off for its second, then the timer
@@ -410,7 +410,7 @@ fn dead_host_stall_trips_within_the_lease() {
             "goal {goal}: tripped {} ms in",
             at / MS
         );
-        assert_eq!(faults(&sh), BIT_STALL, "goal {goal}");
+        assert_eq!(faults(&sh), FaultFlags::STALL, "goal {goal}");
         assert!(matches!(last_cmd(&k), MotorCmd::Disabled), "goal {goal}");
     }
 }
@@ -427,7 +427,7 @@ fn blind_band_caps_at_i_lim_when_r_is_known() {
         assert_blind_band_caps(&r[2_000..], BLIND_LIM, &what);
         let mn = mean(&r[2_000..]);
         assert!(mn <= BLIND_LIM as i32 * 11 / 10, "{what}: mean {mn}");
-        assert_eq!(faults(&sh), 0, "{what}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "{what}");
     }
 }
 
@@ -444,7 +444,7 @@ fn yield_fold_reaches_the_blind_band() {
         assert_blind_band_caps(&r, YIELD, &what);
         let mn = mean(&r);
         assert!(mn <= YIELD as i32 * 12 / 10, "{what}: mean {mn}");
-        assert_eq!(faults(&sh), 0, "{what}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "{what}");
     }
 }
 
@@ -554,7 +554,7 @@ fn low_l_load_holds_the_floor_under_the_limit() {
         );
         assert_eq!(mean(&r[20..]), stall_counts(floor), "{what}");
         assert!(stall_counts(floor) < LIM as i32 / 2, "{what}");
-        assert_eq!(faults(&sh), 0, "{what}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "{what}");
     }
 }
 
@@ -578,7 +578,7 @@ fn low_l_blind_band_holds_the_average_at_i_lim() {
             (lim * 9 / 10..=lim * 11 / 10).contains(&mn),
             "{what}: mean {mn}"
         );
-        assert_eq!(faults(&sh), 0, "{what}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "{what}");
     }
 }
 
@@ -596,10 +596,10 @@ fn low_l_short_trips_the_overcurrent_on_the_reprobes() {
         let at = (0..20 * MS)
             .find(|_| {
                 run(&mut k, &sh, &mut p, 1);
-                faults(&sh) != 0
+                faults(&sh) != FaultFlags::empty()
             })
             .unwrap_or_else(|| panic!("goal {goal}: never tripped"));
-        assert_eq!(faults(&sh), BIT_OVER_CURRENT, "goal {goal}");
+        assert_eq!(faults(&sh), FaultFlags::OVER_CURRENT, "goal {goal}");
         assert!(at <= 10 * MS, "goal {goal}: tripped {} ms in", at / MS);
         assert!(matches!(last_cmd(&k), MotorCmd::Disabled), "goal {goal}");
     }

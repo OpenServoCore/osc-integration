@@ -10,7 +10,7 @@ use osc_integration::sim::{
 use osc_protocol::wire::{self, Inst, Opcode, ResultCode};
 use osc_servo_abi::table::control::addr::lifecycle::GOAL_VELOCITY;
 use osc_servo_abi::table::identity::addr::common::{FIRMWARE_VERSION, MODEL_NUMBER};
-use osc_servo_abi::table::profile::span_word;
+use osc_servo_abi::table::profile::SpanWord;
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::Frame;
 use rstest::rstest;
@@ -235,8 +235,9 @@ fn gread_profile_uniform_chains_gathered_replies(baud_idx: u8) {
         sim.servo_table_mut(i, |t| {
             t.identity.common.model_number = *m;
             t.identity.common.firmware_version = 0x50 + i as u16;
-            t.profile.slots.profile_words[0] = span_word(MODEL_NUMBER, 2);
-            t.profile.slots.profile_words[1] = span_word(FIRMWARE_VERSION, 1);
+            t.profile.slots.profile_words[0] = SpanWord::new(MODEL_NUMBER, 2).unwrap().to_bits();
+            t.profile.slots.profile_words[1] =
+                SpanWord::new(FIRMWARE_VERSION, 1).unwrap().to_bits();
         });
     }
 
@@ -271,12 +272,13 @@ fn gread_profile_per_target_selects_distinct_slots(baud_idx: u8) {
     }
     sim.servo_table_mut(0, |t| {
         t.identity.common.model_number = 0x1122;
-        t.profile.slots.profile_words[0] = span_word(MODEL_NUMBER, 2);
+        t.profile.slots.profile_words[0] = SpanWord::new(MODEL_NUMBER, 2).unwrap().to_bits();
     });
     sim.servo_table_mut(1, |t| {
         t.identity.common.firmware_version = 0x77;
         // Servo 2 answers from slot 3 -- per-target slot selection.
-        t.profile.slots.profile_words[3 * 8] = span_word(FIRMWARE_VERSION, 1);
+        t.profile.slots.profile_words[3 * 8] =
+            SpanWord::new(FIRMWARE_VERSION, 1).unwrap().to_bits();
     });
 
     // [id, slot]x (protocol sec 4.2).

@@ -9,12 +9,11 @@ use osc_integration::sim::{
     DEV_V006_SENSE_EXT as SENSE_EXT,
 };
 use osc_servo_abi::table::config::STALL_TAU_TRIP_OFF;
+use osc_servo_abi::table::telemetry::{FaultCode, FaultFlags, LimitFlags};
 use osc_servo_abi::units::{ShuntChain, current_counts};
-use osc_servo_core::kernel::phases::loops::faults::{CODE_CONFIG, CODE_NONE};
-use osc_servo_core::{BaudRate, ImageState, Kernel, Mode, ProtectionSeed, Shared};
+use osc_servo_core::board::protection_seed_from_sense;
+use osc_servo_core::{BaudRate, ImageState, Kernel, Mode, Shared};
 
-/// `limit_flags` bit 5: the cap or the speed ceiling is unset.
-const FLAG_UNSET: u8 = 1 << 5;
 const GOAL_64: i16 = 20971;
 const MID: u16 = 2050;
 
@@ -23,7 +22,7 @@ const MID: u16 = 2050;
 fn virgin() -> Shared {
     let sh = Shared::new();
     sh.table
-        .seed_config_defaults(&DEFAULTS, &ProtectionSeed::from_sense(&PROTECTION, &SENSE));
+        .seed_config_defaults(&DEFAULTS, &protection_seed_from_sense(&PROTECTION, &SENSE));
     sh.table
         .seed_calib_sense(&SENSE, &SENSE_EXT, TIMING.pwm_arr);
     sh.table.seed_current_bias(BIAS);
@@ -52,11 +51,11 @@ fn drive(sh: &Shared, goal: i16) {
     });
 }
 
-fn faults(sh: &Shared) -> u8 {
+fn faults(sh: &Shared) -> FaultFlags {
     sh.table.with_table(|t| t.telemetry.common.fault_flags)
 }
 
-fn limit_flags(sh: &Shared) -> u8 {
+fn limit_flags(sh: &Shared) -> LimitFlags {
     sh.table.with_table(|t| t.telemetry.state.limit_flags)
 }
 
@@ -75,7 +74,7 @@ fn virgin_openloop_run_never_collision_trips() {
         let from = p.pos();
         drive(&sh, goal);
         let r = run(&mut k, &sh, &mut p, 3_000);
-        assert_eq!(faults(&sh), 0, "goal {goal}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "goal {goal}");
         if goal != 0 {
             assert!(r.iter().any(|&(d, _)| d == goal), "goal {goal}: reached");
             assert!((p.pos() - from).abs() > 100, "goal {goal}: moved");
@@ -101,7 +100,7 @@ fn the_dev_v006_boot_seed_is_pinned() {
         let common = &c.common;
         assert_eq!(
             (common.id, common.baud_rate_idx, common.response_deadline_us),
-            (1, BaudRate::B1000000.as_idx(), 1000)
+            (1, BaudRate::B1000000, 1000)
         );
         assert_eq!(c.loop_current.duty_max_q15, 32767);
         let p = &c.loop_position;
@@ -171,8 +170,8 @@ fn virgin_servo_stalls_under_the_board_trip() {
             )
         });
         assert_eq!(i_lim, trip, "goal {goal}: the band is the trip");
-        assert_ne!(flags & FLAG_UNSET, 0, "goal {goal}");
-        assert_eq!(faults(&sh), 0, "goal {goal}");
+        assert!(flags.contains(LimitFlags::UNSET), "goal {goal}");
+        assert_eq!(faults(&sh), FaultFlags::empty(), "goal {goal}");
     }
 }
 
@@ -188,7 +187,7 @@ fn virgin_servo_admits_current_mode_once_both_limits_are_written() {
     let mut k = kernel();
     let mut p = RlPlant::new(MID);
     run(&mut k, &sh, &mut p, 400);
-    assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "torque off");
+    assert!(limit_flags(&sh).contains(LimitFlags::UNSET), "torque off");
     let enable = |k: &mut Kernel<FakeIo>, p: &mut RlPlant, mode: Mode| {
         sh.table.with_table_mut(|t| {
             t.control.lifecycle.mode = mode;
@@ -202,7 +201,7 @@ fn virgin_servo_admits_current_mode_once_both_limits_are_written() {
         code
     };
     for mode in [Mode::Current, Mode::Velocity, Mode::Position] {
-        assert_eq!(enable(&mut k, &mut p, mode), CODE_CONFIG, "{mode:?}");
+        assert_eq!(enable(&mut k, &mut p, mode), FaultCode::Config, "{mode:?}");
     }
     let commit = |f: &dyn Fn(&mut osc_servo_core::ControlTable)| {
         sh.config_commit_begin();
@@ -217,19 +216,29 @@ fn virgin_servo_admits_current_mode_once_both_limits_are_written() {
     let cap = current_counts(500, &shunt);
     commit(&|t| t.config.limits.current_limit_counts = cap);
     run(&mut k, &sh, &mut p, 40);
-    assert_ne!(limit_flags(&sh) & FLAG_UNSET, 0, "the cap alone");
+    assert!(
+        limit_flags(&sh).contains(LimitFlags::UNSET),
+        "the cap alone"
+    );
     assert_eq!(
         enable(&mut k, &mut p, Mode::Current),
-        CODE_CONFIG,
+        FaultCode::Config,
         "the cap alone"
     );
     commit(&|t| t.config.loop_position.speed_ceiling_cps = 1500);
     run(&mut k, &sh, &mut p, 40);
-    assert_eq!(limit_flags(&sh) & FLAG_UNSET, 0, "both written");
-    assert_eq!(enable(&mut k, &mut p, Mode::Current), CODE_NONE, "Current");
+    assert!(
+        !limit_flags(&sh).contains(LimitFlags::UNSET),
+        "both written"
+    );
+    assert_eq!(
+        enable(&mut k, &mut p, Mode::Current),
+        FaultCode::None,
+        "Current"
+    );
     assert_eq!(
         enable(&mut k, &mut p, Mode::Velocity),
-        CODE_CONFIG,
+        FaultCode::Config,
         "Velocity"
     );
 }

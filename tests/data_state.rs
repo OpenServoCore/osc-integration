@@ -18,20 +18,16 @@ use osc_integration::sim::{
     ImageKind, RamStore, Sim, Source, Tear, WireFrame, assert_valid, instruction, status,
 };
 use osc_protocol::wire::{MgmtOp, Opcode, ResultCode};
+use osc_servo_abi::table::addr::telemetry::common::STATUS_FLAGS;
 use osc_servo_abi::table::calib::addr::motor::{KE_VPC_Q412, R_Q12, RECIP_KE_Q610};
 use osc_servo_abi::table::calib::addr::pot::{RAW_MAX, RAW_MIN};
 use osc_servo_abi::table::config::addr::limits::CURRENT_LIMIT_COUNTS;
 use osc_servo_abi::table::config::addr::loop_position::SPEED_CEILING_CPS;
 use osc_servo_abi::table::config::addr::loop_velocity::V_KP_Q88;
 use osc_servo_abi::table::control::addr::pos_lut::POS_LUT_CMD;
-use osc_servo_abi::table::telemetry::tick_flag;
+use osc_servo_abi::table::telemetry::{FaultCode, FaultFlags, ModeSet, StatusFlags, TickFlags};
 use osc_servo_abi::table::{CALIB_REGION_SIZE, CONFIG_BASE_ADDR, CONFIG_REGION_SIZE};
-use osc_servo_abi::table::{
-    addr::telemetry::common::STATUS_FLAGS,
-    telemetry::{STATUS_FLAG_CALIB_DEFAULTS, STATUS_FLAG_CONFIG_DEFAULTS, STATUS_FLAG_UNSAVED},
-};
 use osc_servo_core::kernel::belt::{KE_UNSET, LIMITS_UNSET};
-use osc_servo_core::kernel::phases::loops::faults::{BIT_CONFIG, CODE_CONFIG, CODE_NONE};
 use osc_servo_core::kernel::{DECIM_MED, phase as kernel_phase};
 use osc_servo_core::persist::Slot;
 use osc_servo_core::pos_lut::cmd;
@@ -45,8 +41,9 @@ use support::{matrix, sim};
 
 const ID5: u8 = 5;
 const START_POS: u16 = 1500;
-const CONFIG_DEFAULTS: u8 = STATUS_FLAG_CONFIG_DEFAULTS;
-const CALIB_DEFAULTS: u8 = STATUS_FLAG_CALIB_DEFAULTS;
+const CONFIG_DEFAULTS: u8 = StatusFlags::CONFIG_DEFAULTS.bits();
+const CALIB_DEFAULTS: u8 = StatusFlags::CALIB_DEFAULTS.bits();
+const UNSAVED: u8 = StatusFlags::UNSAVED.bits();
 const FRESH: u8 = CONFIG_DEFAULTS | CALIB_DEFAULTS;
 
 /// A store holding one full save of the identified rig.
@@ -81,14 +78,17 @@ fn boot_on(store: &RamStore, defaults: impl FnOnce(&mut ControlTable)) -> Shared
 
 /// The store bits of `status_flags`.
 fn store_bits(sh: &Shared) -> u8 {
-    sh.table.with_table(|t| t.telemetry.common.status_flags) & FRESH
+    sh.table
+        .with_table(|t| t.telemetry.common.status_flags)
+        .bits()
+        & FRESH
 }
 
-fn refused(sh: &Shared) -> u8 {
+fn refused(sh: &Shared) -> ModeSet {
     sh.table.with_table(|t| t.telemetry.state.refused_modes)
 }
 
-fn fault(sh: &Shared) -> (u8, u8) {
+fn fault(sh: &Shared) -> (FaultFlags, FaultCode) {
     sh.table
         .with_table(|t| (t.telemetry.common.fault_flags, t.telemetry.state.fault_code))
 }
@@ -231,10 +231,14 @@ fn no_boot_state_drives_closed_loop_with_zero_recip_ke() {
                 let cmds = rig.run(&sh, 3000);
                 if ke_set {
                     assert!(drives(&cmds), "{case}: Ke set drives");
-                    assert_eq!(fault(&sh), (0, CODE_NONE), "{case}");
+                    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None), "{case}");
                 } else {
                     assert!(all_disabled(&cmds), "{case}: {cmds:?}");
-                    assert_eq!(fault(&sh), (BIT_CONFIG, CODE_CONFIG), "{case}");
+                    assert_eq!(
+                        fault(&sh),
+                        (FaultFlags::CONFIG, FaultCode::Config),
+                        "{case}"
+                    );
                 }
             }
         }
@@ -255,7 +259,7 @@ fn calib_reset_under_saved_gains_refuses_velocity() {
     enable(&sh, Mode::Velocity);
     let cmds = rig.run(&sh, 2000);
     assert!(all_disabled(&cmds), "{cmds:?}");
-    assert_eq!(fault(&sh), (BIT_CONFIG, CODE_CONFIG));
+    assert_eq!(fault(&sh), (FaultFlags::CONFIG, FaultCode::Config));
 }
 
 /// The CONFIG and CALIB bytes a boot left.
@@ -300,12 +304,16 @@ fn an_older_layout_image_boots_on_defaults_like_a_blank_one() {
     assert_eq!(refused(&sh), KE_UNSET);
     enable(&sh, Mode::Position);
     assert!(all_disabled(&rig.run(&sh, 500)));
-    assert_eq!(fault(&sh), (BIT_CONFIG, CODE_CONFIG), "Ke unset");
+    assert_eq!(
+        fault(&sh),
+        (FaultFlags::CONFIG, FaultCode::Config),
+        "Ke unset"
+    );
     set(&sh, |t| t.control.lifecycle.torque_enable = false);
     rig.run(&sh, 20);
     enable(&sh, Mode::OpenLoop);
     assert!(drives(&rig.run(&sh, 500)));
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
     set(&sh, |t| t.control.lifecycle.torque_enable = false);
     commit(&sh, |t| {
         t.calib.motor.recip_ke_q610 = 3700;
@@ -314,7 +322,7 @@ fn an_older_layout_image_boots_on_defaults_like_a_blank_one() {
     rig.run(&sh, 20);
     enable(&sh, Mode::Position);
     assert!(drives(&rig.run(&sh, 3000)), "a written Ke drives, unsaved");
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
     assert_eq!(store_bits(&sh), CALIB_DEFAULTS, "the bit stands until SAVE");
 
     let store = identified_store();
@@ -325,7 +333,7 @@ fn an_older_layout_image_boots_on_defaults_like_a_blank_one() {
     rig.run(&sh, 200);
     enable(&sh, Mode::Velocity);
     assert!(drives(&rig.run(&sh, 3000)));
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
 }
 
 /// The modes the belt refuses read before any enable, torque off, and move
@@ -345,10 +353,10 @@ fn the_refused_modes_read_before_any_enable() {
     let mut rig = Rig::new();
     rig.run(&sh, 200);
     assert_eq!(refused(&sh), closed);
-    assert_eq!(closed & (1 << Mode::OpenLoop as u8), 0);
+    assert!(!closed.holds(Mode::OpenLoop));
     assert_eq!(
         closed,
-        (1 << Mode::Current as u8) | (1 << Mode::Velocity as u8) | (1 << Mode::Position as u8)
+        ModeSet::of(Mode::Current) | ModeSet::of(Mode::Velocity) | ModeSet::of(Mode::Position)
     );
 
     let (cap, ceiling) = rig_limits();
@@ -363,13 +371,13 @@ fn the_refused_modes_read_before_any_enable() {
         t.calib.motor.ke_vpc_q412 = 1150;
     });
     rig.run(&sh, DECIM_MED as u32);
-    assert_eq!(refused(&sh), 0, "a usable set");
+    assert_eq!(refused(&sh), ModeSet::empty(), "a usable set");
     commit(&sh, |t| t.calib.motor.ke_vpc_q412 = 0);
     rig.run(&sh, DECIM_MED as u32);
     assert_eq!(refused(&sh), KE_UNSET, "a zero Ke written back");
     assert_eq!(
         fault(&sh),
-        (0, CODE_NONE),
+        (FaultFlags::empty(), FaultCode::None),
         "nothing enabled, nothing latched"
     );
 
@@ -406,7 +414,11 @@ fn corrupt_config_boots_on_defaults_and_runs_openloop() {
     rig.run(&sh, 200);
     enable(&sh, Mode::OpenLoop);
     assert!(drives(&rig.run(&sh, 500)), "OpenLoop");
-    assert_eq!(fault(&sh), (0, CODE_NONE), "OpenLoop");
+    assert_eq!(
+        fault(&sh),
+        (FaultFlags::empty(), FaultCode::None),
+        "OpenLoop"
+    );
     for mode in [Mode::Current, Mode::Velocity, Mode::Position] {
         set(&sh, |t| t.control.lifecycle.torque_enable = false);
         rig.run(&sh, 20);
@@ -414,7 +426,7 @@ fn corrupt_config_boots_on_defaults_and_runs_openloop() {
         assert!(all_disabled(&rig.run(&sh, 500)), "{mode:?}");
         assert_eq!(
             fault(&sh),
-            (BIT_CONFIG, CODE_CONFIG),
+            (FaultFlags::CONFIG, FaultCode::Config),
             "{mode:?}: limits unset"
         );
     }
@@ -426,7 +438,7 @@ fn corrupt_config_boots_on_defaults_and_runs_openloop() {
     rig.run(&sh, 20);
     enable(&sh, Mode::Position);
     assert!(drives(&rig.run(&sh, 3000)), "limits written");
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
     assert_eq!(store_bits(&sh), want, "the boot verdict stands until SAVE");
 }
 
@@ -532,16 +544,20 @@ fn stops_at_the_next_control(mode: Mode, zero: impl Fn(&mut ControlTable)) {
                     rig.duty, twin_rig.duty,
                     "phase {phase} tick {n}: off the old set"
                 );
-                assert_eq!(fault(&sh), (0, CODE_NONE), "phase {phase} tick {n}");
+                assert_eq!(
+                    fault(&sh),
+                    (FaultFlags::empty(), FaultCode::None),
+                    "phase {phase} tick {n}"
+                );
             } else {
                 assert!(
                     matches!(cmd, MotorCmd::Disabled),
                     "phase {phase} tick {n}: {cmd:?}"
                 );
                 let want = if n < published {
-                    (0, CODE_NONE)
+                    (FaultFlags::empty(), FaultCode::None)
                 } else {
-                    (BIT_CONFIG, CODE_CONFIG)
+                    (FaultFlags::CONFIG, FaultCode::Config)
                 };
                 assert_eq!(fault(&sh), want, "phase {phase} tick {n}");
             }
@@ -558,7 +574,11 @@ fn stops_at_the_next_control(mode: Mode, zero: impl Fn(&mut ControlTable)) {
             all_disabled(&rig.run(&sh, 3 * DECIM_MED as u32)),
             "phase {phase}"
         );
-        assert_eq!(fault(&sh), (BIT_CONFIG, CODE_CONFIG), "phase {phase}");
+        assert_eq!(
+            fault(&sh),
+            (FaultFlags::CONFIG, FaultCode::Config),
+            "phase {phase}"
+        );
     }
 }
 
@@ -606,28 +626,28 @@ fn virgin_servo_drives_openloop_and_current_without_alert() {
     run(&sh, 200);
     enable(&sh, Mode::OpenLoop);
     assert!(drives(&run(&sh, 1000)));
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
     set(&sh, |t| t.control.lifecycle.mode = Mode::Current);
     assert!(drives(&run(&sh, 1000)));
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
 
     set(&sh, |t| t.control.lifecycle.mode = Mode::Velocity);
     let cmds = run(&sh, 500);
     // the next tick is CONTROL, which refuses the mode after its write
     assert!(matches!(cmds[0], MotorCmd::Drive { .. }), "{:?}", cmds[0]);
     assert!(all_disabled(&cmds[1..]), "{cmds:?}");
-    assert_eq!(fault(&sh), (BIT_CONFIG, CODE_CONFIG));
+    assert_eq!(fault(&sh), (FaultFlags::CONFIG, FaultCode::Config));
     // TEL carried no fault until the closed-loop attempt
     let samples = tel.borrow();
     let first_fault = samples
         .iter()
-        .position(|s| s.tick_flags & tick_flag::FAULT != 0)
+        .position(|s| s.tick_flags.intersects(TickFlags::FAULT))
         .expect("the latch shows");
     assert!(first_fault >= 200 + 2000, "clean through the open modes");
     assert!(
         samples[..first_fault]
             .iter()
-            .all(|s| s.tick_flags & tick_flag::FAULT == 0)
+            .all(|s| !s.tick_flags.intersects(TickFlags::FAULT))
     );
 }
 
@@ -673,7 +693,7 @@ fn write_ke(sim: &mut Sim) {
 }
 
 fn unsaved(sim: &mut Sim) -> bool {
-    read_byte(sim, STATUS_FLAGS) & STATUS_FLAG_UNSAVED != 0
+    read_byte(sim, STATUS_FLAGS) & UNSAVED != 0
 }
 
 fn wire_store_bits(sim: &mut Sim) -> u8 {
@@ -704,15 +724,12 @@ fn save_clears_unsaved_and_both_store_bits(baud_idx: u8) {
         "a boot reads saved"
     );
     write_ke(&mut sim);
-    assert_eq!(
-        read_byte(&mut sim, STATUS_FLAGS),
-        STATUS_FLAG_UNSAVED | FRESH
-    );
+    assert_eq!(read_byte(&mut sim, STATUS_FLAGS), UNSAVED | FRESH);
     store.set_fail(true);
     assert_eq!(mgmt(&mut sim, MgmtOp::Save), ResultCode::Hardware);
     assert_eq!(
         read_byte(&mut sim, STATUS_FLAGS),
-        STATUS_FLAG_UNSAVED | FRESH,
+        UNSAVED | FRESH,
         "a failed program"
     );
     store.set_fail(false);
@@ -826,13 +843,13 @@ fn live_gain_edit_keeps_the_running_loop_and_the_reenable_runs() {
     commit(&sh, |t| t.config.loop_velocity.v_kp_q88 = 70);
     let cmds = rig.run(&sh, 3 * DECIM_MED as u32);
     assert!(cmds.iter().all(|c| matches!(c, MotorCmd::Drive { .. })));
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
 
     set(&sh, |t| t.control.lifecycle.torque_enable = false);
     rig.run(&sh, 20);
     set(&sh, |t| t.control.lifecycle.torque_enable = true);
     assert!(drives(&rig.run(&sh, 2000)));
-    assert_eq!(fault(&sh), (0, CODE_NONE));
+    assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None));
     assert_eq!(store_bits(&sh), 0);
 }
 
@@ -900,7 +917,11 @@ fn only_the_validator_refuses_closed_loop_whatever_the_store_held() {
             rig.run(&sh, 200);
             enable(&sh, Mode::Position);
             assert!(all_disabled(&rig.run(&sh, 500)), "{case}: Ke unset");
-            assert_eq!(fault(&sh), (BIT_CONFIG, CODE_CONFIG), "{case}: Ke unset");
+            assert_eq!(
+                fault(&sh),
+                (FaultFlags::CONFIG, FaultCode::Config),
+                "{case}: Ke unset"
+            );
             set(&sh, |t| t.control.lifecycle.torque_enable = false);
             set(&sh, |t| {
                 t.calib.motor.recip_ke_q610 = 3700;
@@ -912,6 +933,6 @@ fn only_the_validator_refuses_closed_loop_whatever_the_store_held() {
         enable(&sh, Mode::Position);
         let cmds = rig.run(&sh, 3000);
         assert!(drives(&cmds), "{case}: a usable set drives");
-        assert_eq!(fault(&sh), (0, CODE_NONE), "{case}");
+        assert_eq!(fault(&sh), (FaultFlags::empty(), FaultCode::None), "{case}");
     }
 }

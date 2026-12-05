@@ -18,11 +18,9 @@ use std::collections::BTreeSet;
 use control_table::RegisterFile;
 use osc_integration::plant::{BIAS, Plant, duty_of, kernel, last_cmd, lut_live, seed};
 use osc_protocol::crc::update as osc_crc_continue;
+use osc_servo_abi::table::telemetry::{FaultCode, FaultFlags};
 use osc_servo_abi::table::{TELEMETRY_BASE_ADDR, TELEMETRY_REGION_SIZE};
 use osc_servo_core::kernel::DECIM_MED;
-use osc_servo_core::kernel::phases::loops::faults::{
-    BIT_OVER_CURRENT, CODE_NONE, CODE_OVER_CURRENT,
-};
 use osc_servo_core::pos_lut::{GRID_SHIFT, POINTS, interp_q4};
 use osc_servo_core::{ControlTable, Mode, MotorCmd, Shared};
 
@@ -123,9 +121,9 @@ impl Row {
             fast_crc,
             cmd,
             mode_active: t.telemetry.state.mode_active,
-            fault_code: t.telemetry.state.fault_code,
+            fault_code: (t.telemetry.state.fault_code) as u8,
             omega_hat_src: t.telemetry.estimates.omega_hat_src,
-            fault_flags: t.telemetry.common.fault_flags,
+            fault_flags: t.telemetry.common.fault_flags.bits(),
             pos: t.telemetry.tick.pos,
             current_bias_counts: t.telemetry.refs.current_bias_counts,
             theta_hat_q16: e.theta_hat_q16,
@@ -266,12 +264,16 @@ fn assert_script_phases(rows: &[Row]) {
     let braked = row_at(rows, 21_990);
     assert_eq!(braked.cmd, CMD_BRAKE, "zero duty brakes: {braked:?}");
     let latched = row_at(rows, 22_990);
-    assert_eq!(latched.fault_flags, BIT_OVER_CURRENT, "{latched:?}");
-    assert_eq!(latched.fault_code, CODE_OVER_CURRENT);
+    assert_eq!(
+        latched.fault_flags,
+        FaultFlags::OVER_CURRENT.bits(),
+        "{latched:?}"
+    );
+    assert_eq!(latched.fault_code, FaultCode::OverCurrent as u8);
     assert_eq!(latched.cmd, CMD_DISABLED);
     let acked = row_at(rows, 23_990);
     assert_eq!(acked.fault_flags, 0, "ack cleared the latch: {acked:?}");
-    assert_eq!(acked.fault_code, CODE_NONE);
+    assert_eq!(acked.fault_code, FaultCode::None as u8);
     assert_eq!(acked.cmd, CMD_DRIVE);
     assert_eq!(row_at(rows, TICKS - 10).cmd, CMD_DISABLED);
 }
