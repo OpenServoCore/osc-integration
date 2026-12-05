@@ -1,5 +1,5 @@
 //! Host-in-the-loop: the production `osc_host` engine over sim providers,
-//! closing both columns of the grid inside the DES -- production host
+//! closing both columns of the grid inside the DES - production host
 //! scheduling against the production servo stack on one modeled wire.
 //!
 //! The provider shapes mirror `providers.rs` (shared `Rc` state the `Sim`
@@ -184,7 +184,7 @@ impl RxRing for HostRing {
 }
 
 /// Crystal-clocked host deadline: the sim clock IS the host clock (no
-/// skew -- the host is the syntonization root).
+/// skew - the host is the syntonization root).
 pub struct HostDeadline {
     core: Rc<RefCell<Core>>,
     state: Rc<DeadlineState>,
@@ -275,7 +275,7 @@ impl TxWire for HostWire {
         );
         self.store.check_in_flight();
         *self.store.in_flight.borrow_mut() = Some((at, span.to_vec()));
-        // The break heads this frame -- one record, no bare flush.
+        // The break heads this frame - one record, no bare flush.
         let framed = self.bare_break.take().is_some();
         let baud = self.baud.current();
         let bt = byte_ticks(baud);

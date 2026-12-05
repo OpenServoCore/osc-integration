@@ -1,6 +1,6 @@
 //! The production hot loop (protocol sec 4.2/sec 5): the host bombards the bus with
-//! back-to-back silent frames -- `[GWRITE(HOLD) x N, COMMIT, GREAD]` repeated
-//! forever -- and the servos must keep up with zero gap between frames: no
+//! back-to-back silent frames - `[GWRITE(HOLD) x N, COMMIT, GREAD]` repeated
+//! forever - and the servos must keep up with zero gap between frames: no
 //! drops, no CRC fails, staged state applied atomically at COMMIT, and the
 //! GREAD (sent back-to-back after COMMIT) already reading the new values.
 //!
@@ -68,7 +68,7 @@ fn replies(frames: &[WireFrame]) -> Vec<&WireFrame> {
         .collect()
 }
 
-/// Every queued host frame must start exactly where the previous one ended --
+/// Every queued host frame must start exactly where the previous one ended -
 /// the test is void if the scheduler ever re-introduces pacing gaps.
 fn assert_zero_gap(hosts: &[&WireFrame]) {
     for w in hosts.windows(2) {
@@ -93,7 +93,7 @@ fn hot_loop_cycles_survive_zero_gap(baud_idx: u8) {
             .collect();
         let aux = (cycle % 128) as u8 + 1;
 
-        // GWRITE(HOLD) x 2, COMMIT, GREAD -- one burst, zero gap throughout.
+        // GWRITE(HOLD) x 2, COMMIT, GREAD - one burst, zero gap throughout.
         let bytes: Vec<[u8; 4]> = gv.iter().map(|v| v.to_le_bytes()).collect();
         let entries: Vec<(u8, &[u8])> = IDS
             .iter()
@@ -284,7 +284,7 @@ fn hot_loop_survives_handler_latency(baud_idx: u8) {
 /// Silicon-captured trap (event-trace): when a frame's own break
 /// FE delivery lags past its covered checkpoint (pended behind a long
 /// deadline body), the resolver reaches Covered INSIDE that on_break wake and
-/// stages the reply -- and the FE-kill in the same wake must not murder it.
+/// stages the reply - and the FE-kill in the same wake must not murder it.
 /// The reply belongs to the frontier frame still arriving, not to a frame the
 /// host abandoned; killing it leaves a stale pending frame that later arms the
 /// chain over an empty engine (ghost trigger, silent no-reply).
@@ -293,7 +293,7 @@ fn plain_burst_survives_deadline_latency(baud_idx: u8) {
     use osc_integration::sim::HandlerCost;
 
     // Sweep the body cost so some delivery lands inside the covered window
-    // ([frame end - 2 byte-times, frame end)) regardless of rate -- the trap
+    // ([frame end - 2 byte-times, frame end)) regardless of rate - the trap
     // is a ~2-byte-time bullseye, not a single magic latency.
     for dl in (10u32..100).step_by(2) {
         let mut sim = sim(baud_idx);
@@ -351,7 +351,7 @@ fn plain_burst_survives_deadline_latency(baud_idx: u8) {
 /// gaps: a soft-timed host's TXE-poll bubbles put 0-3-byte-time pauses between
 /// frames, so each write resolves sometimes as a caught-up frontier
 /// (dispatched at its covered checkpoint) and sometimes as a backlog frame
-/// (dispatched complete) mid-burst -- every seam of the inline dispatch path.
+/// (dispatched complete) mid-burst - every seam of the inline dispatch path.
 /// Silicon showed ~0.3% no-reply/stale residuals at 1M in exactly this
 /// pattern; a drop here is that residual, deterministic.
 #[apply(matrix)]
@@ -418,15 +418,15 @@ fn plain_burst_survives_gap_jitter(baud_idx: u8) {
 }
 
 /// Wire time of one frame (break + `n` data bytes) in us at `rate`, rounded
-/// up -- the jitter scheduler only needs a "no overlap" floor, not accuracy.
+/// up - the jitter scheduler only needs a "no overlap" floor, not accuracy.
 fn frame_us(rate: BaudRate, n: u64) -> u64 {
     let bits = 14 + n * 10;
     (bits * 1_000_000).div_ceil(rate.as_hz() as u64)
 }
 
 /// The failing silicon signature (bench STALE edge dump): a soft-timed
-/// host's TXE feed stalls 50-100 bit-times INSIDE a frame -- mid-write4 and
-/// mid-READ on the captured cycle -- so the frontier burns its recheck budget
+/// host's TXE feed stalls 50-100 bit-times INSIDE a frame - mid-write4 and
+/// mid-READ on the captured cycle - so the frontier burns its recheck budget
 /// and parks at the starvation horizon while the frame quietly completes (ring
 /// bytes raise no IRQ). The reply then rode a ~2x640 us-late wake carrying a
 /// value one write behind. Sweep the stall length and position across every
@@ -509,11 +509,11 @@ fn plain_burst_survives_midframe_stall(baud_idx: u8) {
 
 /// transport sec 9 throughput invariant: the consumer outruns the wire, so a
 /// sustained zero-gap flood of minimal frames drains through the ring (the
-/// queue, position from the stream) with zero loss -- the 512 B ring laps
+/// queue, position from the stream) with zero loss - the 512 B ring laps
 /// several times over the burst. The dispatch-cost sweep is derived from the
 /// per-frame wire time at this baud: the invariant holds only while per-frame
 /// dispatch stays below it, so a cost at or above the frame's wire time (e.g.
-/// a 70 us consumer at 3 M's ~42 us frame) is sustained overrun -- out of
+/// a 70 us consumer at 3 M's ~42 us frame) is sustained overrun - out of
 /// contract by design, and excluded.
 #[apply(matrix)]
 fn zero_gap_flood(baud_idx: u8) {

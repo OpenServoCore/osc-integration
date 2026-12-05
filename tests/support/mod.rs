@@ -4,7 +4,7 @@
 //! core-lib `log` traces to env_logger (gated on `RUST_LOG`).
 //!
 //! Included via `mod support;` from every test binary, so each item carries a
-//! dead-code allow -- no single binary uses all of them.
+//! dead-code allow - no single binary uses all of them.
 #![allow(unused_macros)]
 
 use osc_integration::sim::Sim;
@@ -12,9 +12,9 @@ use osc_servo_core::BaudRate;
 use osc_servo_core::pos_lut::{INTERVALS, POINTS};
 use rstest_reuse::template;
 
-/// mg90-a on the 2S session, stops 209/3849, covered 542..3520 (bringup
-/// captures/mg90/pos-lut-mg90-a-grid.json), the same 256 points the core
-/// unit tests carry, pinned to the Python reference by CRC in `pos_lut.rs`.
+/// The mg90-a table. It is fitted from a bench capture with stops 209/3849
+/// and covers 542..3520. These are the same 256 points the core unit tests
+/// carry, pinned to the Python reference by CRC in `pos_lut.rs`.
 #[allow(dead_code)]
 pub const MG90_A_MIN: u16 = 209;
 #[allow(dead_code)]
@@ -47,7 +47,7 @@ pub fn mg90_a() -> [i16; POINTS] {
     k
 }
 
-/// One `#[test]` per wire baud (0.5M / 1M / 2M / 3M -- `BaudRate` indices).
+/// One `#[test]` per wire baud (0.5M / 1M / 2M / 3M - `BaudRate` indices).
 /// Edit the `#[values(...)]` list to change baud coverage everywhere at once.
 /// Folds in `#[test_log::test]`, so an apply site needs only `#[apply(matrix)]`.
 #[template]
@@ -74,7 +74,7 @@ pub fn byte_ticks(baud_idx: u8) -> u64 {
     48 * 1_000_000 / hz * 10
 }
 
-/// reply gap in sim ticks -- fixed time at every baud (protocol sec 6), imported from the
+/// reply gap in sim ticks - fixed time at every baud (protocol sec 6), imported from the
 /// driver so the pin cannot drift from the spec constant.
 #[allow(dead_code)]
 pub fn reply_gap_ticks() -> u64 {

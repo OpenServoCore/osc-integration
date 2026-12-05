@@ -15,7 +15,7 @@ use super::{Source, WireFrame};
 /// integral at all four rates (3M=16, 2M=24, 1M=48, 0.5M=96 ticks/bit).
 pub const TICKS_PER_US: u64 = 48;
 
-/// 10 bit-times per UART character (8N1) -- the byte and break unit (protocol sec 2).
+/// 10 bit-times per UART character (8N1) - the byte and break unit (protocol sec 2).
 const BITS_PER_BYTE: u64 = 10;
 
 /// SBK break length; measured ~14 bit-times, zero variance [F5]. `on_break`
@@ -27,7 +27,7 @@ const BREAK_BITS: u64 = 14;
 const MAX_EVENTS: u64 = 10_000_000;
 const MAX_SIM_TICKS: u64 = 60 * 1_000_000 * TICKS_PER_US;
 
-/// Ticks for one bit / byte / break at `baud` -- integral by TICKS_PER_US choice.
+/// Ticks for one bit / byte / break at `baud` - integral by TICKS_PER_US choice.
 #[inline]
 pub fn bit_ticks(baud: BaudRate) -> u64 {
     TICKS_PER_US * 1_000_000 / baud.as_hz() as u64
@@ -48,7 +48,7 @@ pub fn break_wake_lead(baud: BaudRate) -> u64 {
 }
 
 /// Who is driving the wire (protocol sec 2 drive discipline). `Host` schedules the bus;
-/// `Servo(index)` is a replying node -- index, not id, so the F8 assert names
+/// `Servo(index)` is a replying node - index, not id, so the F8 assert names
 /// an unambiguous node even mid-id-change.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Talker {
@@ -60,7 +60,7 @@ pub enum Talker {
 pub enum Event {
     /// Break-detect point: ring one byte at every listener and wake the
     /// receivers whose rate qualifies the span (protocol sec 3.4: the detector is
-    /// length-qualified -- >=10 of the RECEIVER's bit-times -- so a break
+    /// length-qualified - >=10 of the RECEIVER's bit-times - so a break
     /// wakes only servos at or above `baud`). `break_start` is the
     /// recorded frame's `at`; the wake is delivered at break end.
     WireBreak {
@@ -92,26 +92,26 @@ pub enum Event {
     /// A rescue pulse has held the line a break's length: every receiver
     /// rings one 0x00 and wakes at its own rate.
     PulseWake,
-    /// The host's frame drained -- finalize the recorded frame.
+    /// The host's frame drained - finalize the recorded frame.
     HostFrameEnd,
     /// Scheduled quiet: nothing happens, sim time passes (the paced-client
-    /// settle in link mode -- servo starve horizons need real quiet).
+    /// settle in link mode - servo starve horizons need real quiet).
     Idle,
     /// A servo's tick-compare fired; `generation` guards against a cancelled/re-armed
     /// deadline (stale generations are dropped on delivery).
     Compare { servo: usize, generation: u64 },
     /// Test-injected oscillator drift (protocol sec 8.3): servo `servo`'s clock RATE
-    /// becomes `ppm` here, continuously -- re-anchored, the reading never
+    /// becomes `ppm` here, continuously - re-anchored, the reading never
     /// steps (thermal drift).
     SkewChange { servo: usize, ppm: i32 },
     /// The break vector enters: a test-injected spurious wake with NO new
-    /// wire byte (a coalesced or lagged break service -- protocol sec 3.4's reason to
+    /// wire byte (a coalesced or lagged break service - protocol sec 3.4's reason to
     /// demand idempotence), or a lagged break's own service.
     WakeRefire { servo: usize },
     /// A break's 0x00 lands in servo `servo`'s ring after its wake
     /// ([`super::BreakWake::BeforeByte`]).
     BreakByte { servo: usize },
-    /// A servo TX DMA arm completed -- drive `on_tx_complete`.
+    /// A servo TX DMA arm completed - drive `on_tx_complete`.
     TxArmDone { servo: usize },
     /// The TEL lane's TX DMA reads one image byte into the data register;
     /// it rings at `at`, its stop bit. `src` points into a leaked channel.
@@ -140,7 +140,7 @@ pub enum Event {
     /// The attached host engine's tick-compare fired; same generation gate
     /// as `Compare`.
     HostCompare { generation: u64 },
-    /// The host engine's TX span drained -- drive its `on_tx_complete`.
+    /// The host engine's TX span drained - drive its `on_tx_complete`.
     HostTxDone,
     /// The adapter's break-detector service: mark the last ringed byte.
     HostMark,
@@ -269,8 +269,8 @@ impl Core {
     // --- wire drive discipline (protocol sec 2, F8) --------------------------
 
     /// Claim the wire for `talker` over `[start, end)`. A different talker
-    /// overlapping an existing claim is the reply gap regression -- panic
-    /// loudly -- EXCEPT servo-vs-servo: simultaneous ENUM matchers collide by
+    /// overlapping an existing claim is the reply gap regression - panic
+    /// loudly - EXCEPT servo-vs-servo: simultaneous ENUM matchers collide by
     /// protocol sec 8.2 contract ("garbage IS the collision signal"), so that overlap is
     /// recorded on the live frame instead. Host overlap stays the F8 panic.
     pub fn claim(&mut self, talker: Talker, start: u64, end: u64) {
@@ -342,7 +342,7 @@ impl Core {
     /// Begin the frame a break opens; its ring image starts with the 0x00
     /// break byte (protocol sec 3.2 prefix). A servo break landing inside another
     /// servo's frame is the sanctioned protocol sec 8.2 collision: fold it into the live
-    /// frame's record -- the wire carries one span of colliding energy, not
+    /// frame's record - the wire carries one span of colliding energy, not
     /// two frames. Any host-involved overlap is a harness invariant break.
     pub fn begin_frame(&mut self, at: u64, talker: Talker) {
         // A servo's frame ends at its last byte; its release body may still
@@ -358,7 +358,7 @@ impl Core {
                 return;
             }
             panic!(
-                "wire recorder: frame began mid-frame -- pending at={} end={} talker={:?} bytes={:02X?} new_at={} now={}",
+                "wire recorder: frame began mid-frame - pending at={} end={} talker={:?} bytes={:02X?} new_at={} now={}",
                 p.at, p.end, p.talker, p.bytes, at, self.now
             );
         }
@@ -391,7 +391,7 @@ impl Core {
         };
         let from = match p.talker {
             Talker::Host => Source::Host,
-            // The servo encodes its live id into byte 1 -- id-at-send-time.
+            // The servo encodes its live id into byte 1 - id-at-send-time.
             Talker::Servo(_) => Source::Servo(p.bytes.get(1).copied().unwrap_or(0)),
         };
         self.recorded.push(WireFrame {

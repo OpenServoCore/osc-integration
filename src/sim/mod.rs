@@ -107,7 +107,7 @@ pub struct WireFrame {
     /// The ring image: 0x00 break byte, then ID..CRC.
     pub bytes: Vec<u8>,
     /// Another servo transmitted into this frame (protocol sec 8.2 ENUM collision):
-    /// `bytes` interleaves both talkers' spans -- garbage, as on the wire.
+    /// `bytes` interleaves both talkers' spans - garbage, as on the wire.
     pub collided: bool,
 }
 
@@ -133,7 +133,7 @@ pub struct Sim {
     host_free_at: u64,
     /// The production engine, when attached (host-in-the-loop scenarios);
     /// scripted `host_send*` and the engine can coexist but must not overlap
-    /// on the wire -- the claim assert catches a scenario that mixes them.
+    /// on the wire - the claim assert catches a scenario that mixes them.
     host: Option<host::SimHost>,
     /// The engine's main-loop polls wait until this tick (see
     /// [`Self::stall_host_poll`]); its ISR entries still run.
@@ -374,7 +374,7 @@ impl Sim {
         rig.pending = start + taken..end;
         // Wire-silent commands (HostBaud, SetResponseDeadline) terminal
         // inside on_pipe and schedule no wire event, so [`Self::run`] never
-        // reaches a pump -- drain the engine here or their records strand.
+        // reaches a pump - drain the engine here or their records strand.
         rig.server.pump(&mut h.bus, &mut rig.out);
     }
 
@@ -428,7 +428,7 @@ impl Sim {
 
     /// Add a servo with a persistence store: its boot overlay runs against
     /// the store's slots, so a saved image's comms block wins over
-    /// `id` -- sharing one leaked store across `Sim` instances models a
+    /// `id` - sharing one leaked store across `Sim` instances models a
     /// reboot with flash intact.
     pub fn add_servo_with_store(&mut self, id: u8, store: &'static RamStore) -> usize {
         self.add_servo_full(id, 0, DEFAULT_RESPONSE_DEADLINE_US, Some(store))
@@ -494,7 +494,7 @@ impl Sim {
     }
 
     /// Servo `i`'s synthesized samples carry fault=true over per-burst ticks
-    /// [from, to) -- the sim's stand-in for a kernel fault window mid-burst.
+    /// [from, to) - the sim's stand-in for a kernel fault window mid-burst.
     pub fn set_tel_fault_ticks(&mut self, i: usize, from: u32, to: u32) {
         self.tels[i].fault = Some((from, to));
     }
@@ -545,7 +545,7 @@ impl Sim {
         self.cpus[i].preempt = Some(us * TICKS_PER_US);
     }
 
-    /// `on_break` invocations delivered to servo `i` -- wire break events
+    /// `on_break` invocations delivered to servo `i` - wire break events
     /// minus this counts pends that coalesced.
     /// Handler bodies servo `i` has run, per vector (bus-level entries).
     pub fn entries(&self, i: usize) -> Entries {
@@ -577,7 +577,7 @@ impl Sim {
         self.servos[i].with_table(f)
     }
 
-    /// Chip-side mutation of a servo's table (fault flags, telemetry) -- the
+    /// Chip-side mutation of a servo's table (fault flags, telemetry) - the
     /// sim's stand-in for the control/fault ISRs the chip band will own.
     pub fn servo_table_mut<R>(&self, i: usize, f: impl FnOnce(&mut ControlTable) -> R) -> R {
         self.servos[i].with_table_mut(f)
@@ -755,7 +755,7 @@ impl Sim {
         self.queue_host_frame(start, frame);
     }
 
-    /// A bare break at `at_us` -- the MGMT CAL train's ruler mark (protocol sec 8.3):
+    /// A bare break at `at_us` - the MGMT CAL train's ruler mark (protocol sec 8.3):
     /// one FE at every listener, no data bytes. Successive calls with exact
     /// `at_us` spacing model a host whose timer paces the train.
     pub fn host_send_break_at(&mut self, at_us: u64) {
@@ -787,9 +787,9 @@ impl Sim {
     }
 
     /// Inject a spurious break wake at servo `i`: the break vector
-    /// re-enters with NO new wire byte -- a coalesced or lagged service
+    /// re-enters with NO new wire byte - a coalesced or lagged service
     /// (protocol sec 3.4: breaks are not countable events; wakes carry no position and
-    /// no time, and any code deriving either from them kills live frames --
+    /// no time, and any code deriving either from them kills live frames -
     /// bench-caught twice).
     pub fn inject_wake_refire_at(&mut self, at_us: u64, i: usize) {
         let at = self.clamp_at(at_us);
@@ -802,7 +802,7 @@ impl Sim {
     /// `..split` stream normally, then the wire idles high for `stall_us`,
     /// then the rest streams. Models a soft-timed host's TXE-poll bubbles
     /// (bench-measured: 58-94-bit pauses INSIDE frames on failing
-    /// plain-burst cycles) -- a legal wire (nothing times on
+    /// plain-burst cycles) - a legal wire (nothing times on
     /// idle), and the stress that parks the frontier at the starvation
     /// horizon.
     pub fn host_send_stalled(&mut self, frame: &[u8], split: usize, stall_us: u64) {
@@ -854,7 +854,7 @@ impl Sim {
     }
 
     /// One lone noise byte on the wire (line noise, F4): rings at every
-    /// servo, wakes nothing (protocol sec 3.4 -- errors never interrupt).
+    /// servo, wakes nothing (protocol sec 3.4 - errors never interrupt).
     pub fn inject_garble_at(&mut self, at_us: u64, b: u8) {
         let at = self.clamp_at(at_us);
         self.core
@@ -863,7 +863,7 @@ impl Sim {
     }
 
     /// A foreign break dropped onto the wire at `at_us`, bypassing host
-    /// serialization (a break can land inside another talker's window --
+    /// serialization (a break can land inside another talker's window -
     /// collision, glitch): rings a 0x00 and wakes qualified receivers.
     pub fn inject_break_at(&mut self, at_us: u64) {
         let at = self.clamp_at(at_us);
@@ -1486,7 +1486,7 @@ impl Sim {
     }
 
     /// A handler body ended: deliver ONE pended vector (highest arbitration
-    /// first), then re-arm for the rest -- each delivery is its own event so
+    /// first), then re-arm for the rest - each delivery is its own event so
     /// every handler reads the clock at its true entry tick.
     fn cpu_free(&mut self, j: usize) {
         self.cpus[j].free_scheduled = false;
@@ -1520,7 +1520,7 @@ impl Sim {
             self.deliver_break_to(j, baud, break_start);
         }
         // The host hears every foreign break (its ring contract excludes
-        // only its own TX); no wake exists to qualify -- just the ring image.
+        // only its own TX); no wake exists to qualify - just the ring image.
         if talker != Talker::Host {
             let rx = self.host.as_ref().map(|h| h.baud.current());
             if let Some(rx) = rx {
@@ -1539,7 +1539,7 @@ impl Sim {
 
     /// Break delivery: a matched receiver decodes the all-zeros character
     /// and wakes; a mismatched one hears the span through its cross-baud
-    /// machine (protocol sec 3.4 length qualification falls out of the resample --
+    /// machine (protocol sec 3.4 length qualification falls out of the resample -
     /// faster receivers see a qualified break, slower ones sub-bar junk).
     fn deliver_break_to(&mut self, j: usize, baud: BaudRate, break_start: u64) {
         let rx = self.handles[j].baud.current();
@@ -1693,7 +1693,7 @@ impl Sim {
     }
 
     fn deliver_garble(&mut self, byte: u8) {
-        // Mid-frame noise corrupts the recorded image too -- every listener
+        // Mid-frame noise corrupts the recorded image too - every listener
         // rings the byte, so the record (a host collector's view of an
         // unsolicited frame) must carry it.
         {

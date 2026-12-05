@@ -1,6 +1,6 @@
 //! Persistence semantics (protocol sec 8.4/8.5) over the
 //! wire: MGMT SAVE/FACTORY against the RAM store, the config-dirty telemetry
-//! bit, and the boot overlay a rebuilt servo takes -- sharing one leaked
+//! bit, and the boot overlay a rebuilt servo takes - sharing one leaked
 //! store across two `Sim`s models a reboot with flash intact.
 
 use osc_integration::sim::{RamStore, Sim, Source, WireFrame, assert_valid, instruction, status};
@@ -188,7 +188,7 @@ fn saved_calib_survives_reboot_until_factory(baud_idx: u8) {
 
 /// The boot-order contract: the calib overlay copies the whole region, so a
 /// stale image carrying sense bytes the wire could never write must still
-/// lose to the board seed (re-seeded after the overlay) -- while the image's
+/// lose to the board seed (re-seeded after the overlay) - while the image's
 /// data fields land.
 #[apply(matrix)]
 fn board_sense_wins_over_a_stale_calib_image(baud_idx: u8) {
@@ -276,7 +276,7 @@ fn save_seals_reserved_bytes_as_zero_and_keeps_the_fields(baud_idx: u8) {
 
 /// The protocol sec 8.2 + 8.4 field story: ASSIGN takes a new id immediately, SAVE
 /// persists it, and the servo still answers on it after a reboot (fresh
-/// `Sim`, same store) -- while a factory-wiped store boots board defaults.
+/// `Sim`, same store) - while a factory-wiped store boots board defaults.
 #[apply(matrix)]
 fn saved_id_survives_reboot_until_factory(baud_idx: u8) {
     let store = RamStore::leak();
@@ -302,7 +302,7 @@ fn saved_id_survives_reboot_until_factory(baud_idx: u8) {
         assert_eq!(status(sole_reply(&frames)).0.result(), Some(ResultCode::Ok));
     }
 
-    // Reboot: fresh sim, flash intact -- the saved id answers, the board
+    // Reboot: fresh sim, flash intact - the saved id answers, the board
     // default doesn't.
     {
         let mut sim = sim(baud_idx);

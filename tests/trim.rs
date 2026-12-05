@@ -16,7 +16,7 @@ const ID: u8 = 5;
 const BROADCAST: u8 = 0xFE;
 const GAP_US: u64 = 400;
 const GAPS: u8 = 8;
-/// First ruler mark, us after the announce frame's start -- clear of the
+/// First ruler mark, us after the announce frame's start - clear of the
 /// frame itself at every operational baud.
 const TRAIN_LEAD_US: u64 = 200;
 
@@ -57,7 +57,7 @@ fn slow_clock_draws_the_symmetric_speedup() {
     assert_eq!(sim.poll_clock_trim(s), Some(-2));
 }
 
-/// The ruler is us-denominated, so the measurement is baud-independent --
+/// The ruler is us-denominated, so the measurement is baud-independent -
 /// the same train at 3M reads the same skew.
 #[test_log::test]
 fn cal_at_3m_reads_the_same_skew() {
@@ -81,7 +81,7 @@ fn near_nominal_clock_holds_still() {
 
 /// A stray FE mid-gap (line noise) splits one gap into two sub-gate halves:
 /// both rejected, two of the announced gaps spent, the survivors still carry
-/// the decision -- a noisy train costs precision, never correctness.
+/// the decision - a noisy train costs precision, never correctness.
 #[test_log::test]
 fn spurious_fe_mid_train_costs_gaps_not_the_train() {
     let mut sim = Sim::new(BaudRate::B1000000);
@@ -94,13 +94,13 @@ fn spurious_fe_mid_train_costs_gaps_not_the_train() {
 
 /// Every gap outside the +/-6% gate (a host that can't keep the announced
 /// spacing): fewer than half the gaps validate, and the train decides
-/// NOTHING -- a mangled ruler yields no reading rather than a wrong one.
+/// NOTHING - a mangled ruler yields no reading rather than a wrong one.
 #[test_log::test]
 fn mangled_train_decides_nothing() {
     let mut sim = Sim::new(BaudRate::B1000000);
     let s = sim.add_servo_with(ID, 5_200, DEFAULT_RESPONSE_DEADLINE_US);
     sim.host_send_at(0, &cal_announce(GAP_US as u16, GAPS));
-    // Marks at alternating 150/650 us -- every gap far outside the gate.
+    // Marks at alternating 150/650 us - every gap far outside the gate.
     let mut t = TRAIN_LEAD_US;
     for k in 0..(GAPS as u64 + 1) {
         sim.host_send_break_at(t);
@@ -112,7 +112,7 @@ fn mangled_train_decides_nothing() {
 
 /// The train's break bytes are scan noise the framer's hunt clears silently:
 /// the first instruction after a train answers clean, and neither counter
-/// moved -- CAL is invisible to the link diagnostics.
+/// moved - CAL is invisible to the link diagnostics.
 #[test_log::test]
 fn train_then_ping_answers_clean() {
     let mut sim = Sim::new(BaudRate::B1000000);

@@ -1,7 +1,7 @@
 //! Shunt-burst table surface over the wire: the arm/page write rules in
 //! CONTROL and the RO paged readback in BURST. The capture mechanism itself is
 //! chip-side (DMA + ADC), so what the sim pins here is the ABI a host drives it
-//! through -- addresses, access, the reply ceiling, and the atomic arm.
+//! through - addresses, access, the reply ceiling, and the atomic arm.
 
 use osc_integration::sim::{Source, WireFrame, assert_valid, instruction, status};
 use osc_protocol::wire::{Id, Inst, Opcode, ResultCode};

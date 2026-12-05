@@ -45,7 +45,7 @@ impl RingState {
         })
     }
 
-    /// Land one received byte at the cursor and advance it -- the DMA write the
+    /// Land one received byte at the cursor and advance it - the DMA write the
     /// wire model performs before any `on_break` (the pinned provider contract:
     /// the ring byte precedes the ISR).
     pub fn push(&self, b: u8) {
@@ -83,12 +83,12 @@ impl RingState {
 
 pub struct DeadlineState {
     /// Bumped on every set/cancel; a `Compare` event fires only if its `generation`
-    /// still matches -- stale (superseded) compares are dropped.
+    /// still matches - stale (superseded) compares are dropped.
     generation: Cell<u64>,
     armed: Cell<Option<u32>>,
     /// Piecewise-linear skewed clock (protocol sec 8.3): `local = anchor_local +
     /// (sim - anchor_sim) * (1 + skew)`. Re-anchoring at a skew change keeps
-    /// the local clock continuous -- real oscillators drift, they never step.
+    /// the local clock continuous - real oscillators drift, they never step.
     skew_ppm: Cell<i32>,
     anchor_sim: Cell<u64>,
     anchor_local: Cell<u64>,
@@ -144,13 +144,13 @@ impl BaudState {
         })
     }
 
-    /// The servo's live operational baud -- the wire matches reception against
+    /// The servo's live operational baud - the wire matches reception against
     /// it and the TX side times bytes from it.
     pub fn current(&self) -> BaudRate {
         self.current.get()
     }
 
-    /// Applied-baud log -- a harness inspection hook for the rescue suite (protocol sec 8.1
+    /// Applied-baud log - a harness inspection hook for the rescue suite (protocol sec 8.1
     /// verifies the volatile switch to the 0.5 M rescue rate).
     #[allow(dead_code)]
     pub fn applied(&self) -> Vec<BaudRate> {
@@ -339,7 +339,7 @@ impl Deadline for SimDeadline {
 
         let sim_now = self.core.borrow().now();
         let now_sk = self.state.local_u64(sim_now) as u32;
-        // A past `at` fires immediately -- the chip provider pends reached
+        // A past `at` fires immediately - the chip provider pends reached
         // deadlines rather than waiting out the u32 wrap (deadline-mux
         // contract; ISR bodies legitimately overrun pending deadlines).
         let delta_sk = at.wrapping_sub(now_sk);
@@ -350,7 +350,7 @@ impl Deadline for SimDeadline {
         };
         let mut fire = sim_now + unskew(delta_sk, self.state.skew_ppm.get());
         // Rounding must never land the wake *before* `at` (the driver's `due`
-        // check is a >= test) -- nudge forward until the skewed clock reaches it.
+        // check is a >= test) - nudge forward until the skewed clock reaches it.
         let mut guard = 0;
         while !tick_reached(self.state.local_u64(fire) as u32, at) && guard < 64 {
             fire += 1;

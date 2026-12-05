@@ -205,7 +205,7 @@ impl SimServo {
                 .table
                 .seed_calib_board(&DEV_V006_BOARD, DEV_V006_NTC_SITE)
         };
-        // Default UID: the id repeated -- distinct per servo, predictable for
+        // Default UID: the id repeated - distinct per servo, predictable for
         // ENUM tests; override via `seed_uid` where prefix structure matters.
         // A reboot passes the live one back in: the UID is silicon (ESIG on
         // the chip), so neither a reboot nor a FACTORY wipe moves it.
@@ -326,7 +326,7 @@ impl SimServo {
 
     pub fn on_break(&mut self) {
         // Position from the stream: the break handler resolves complete frames
-        // from ring data in place, so it dispatches -- build the dispatcher
+        // from ring data in place, so it dispatches - build the dispatcher
         // like on_deadline.
         let mut dispatcher = Counted {
             inner: self.session.dispatcher(self.shared),
@@ -375,14 +375,14 @@ impl SimServo {
         self.bus.diag()
     }
 
-    /// The chip main loop's trim poll (protocol sec 8.3) -- tests model the loop by
+    /// The chip main loop's trim poll (protocol sec 8.3) - tests model the loop by
     /// calling it between exchanges.
     pub fn poll_clock_trim(&mut self) -> Option<i8> {
         self.bus.poll_clock_trim()
     }
 
     /// The kernel owns the TX lane (`Kernel::on_tick` checks it before
-    /// building a sample) -- the sim's tick pump runs only while it holds.
+    /// building a sample) - the sim's tick pump runs only while it holds.
     pub fn tel_active(&self) -> bool {
         self.tel.active()
     }
@@ -436,7 +436,7 @@ impl SimServo {
         self.shared.table.with_table(f)
     }
 
-    /// Chip-side table mutation (e.g. a fault ISR raising `fault_flags`) --
+    /// Chip-side table mutation (e.g. a fault ISR raising `fault_flags`) -
     /// state the wire cannot set on a read-only field.
     pub fn with_table_mut<R>(&self, f: impl FnOnce(&mut ControlTable) -> R) -> R {
         self.shared.table.with_table_mut(f)

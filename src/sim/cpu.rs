@@ -1,6 +1,6 @@
 //! Per-servo PFIC occupancy model. The transport vectors share one PFIC
 //! level on the chip, so a handler body occupies the CPU and every event landing
-//! meanwhile *pends* -- a flag per vector, not a queue -- and a burst of same-
+//! meanwhile *pends* - a flag per vector, not a queue - and a burst of same-
 //! vector events coalesces into one late delivery, exactly as pended IRQs do
 //! on silicon. Ring bytes are DMA and always land at their wire tick; only
 //! handler invocations defer. Handler effects land at entry: the model
@@ -55,7 +55,7 @@ const fn kernel_bodies(floor: bool) -> [[u64; PHASES]; REGIMES] {
 }
 
 /// Sim-time cost of each `ServoBus` handler body, us. Zero (the default)
-/// delivers every event at its wire tick -- the ideal-CPU model the logical
+/// delivers every event at its wire tick - the ideal-CPU model the logical
 /// suites pin.
 #[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
 pub struct HandlerCost {
@@ -764,13 +764,13 @@ impl Cpu {
         self.kernel.as_ref().map(|k| k.stats).unwrap_or_default()
     }
 
-    /// `on_break` invocations actually delivered -- the coalescing observable
+    /// `on_break` invocations actually delivered - the coalescing observable
     /// (wire FE events minus this = pends that merged).
     pub fn delivered_breaks(&self) -> u64 {
         self.delivered_breaks
     }
 
-    /// The most own frames one body dispatched -- how deep the ladder ran
+    /// The most own frames one body dispatched - how deep the ladder ran
     /// behind the wire.
     pub fn frames_max(&self) -> u64 {
         self.frames_max

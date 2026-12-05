@@ -22,7 +22,7 @@ use support::{byte_ticks, matrix, sim};
 /// A 60 us RESPONSE_DEADLINE works at every baud: protocol sec 5 keys reclaim
 /// off the predecessor's *break* (its trigger -> break lead), and an observed
 /// break suspends the window while the frame plays out. The baud sweep is the
-/// regression for that -- at 1 M a short reply spends ~84 us on the wire, so
+/// regression for that - at 1 M a short reply spends ~84 us on the wire, so
 /// frame-end-keyed reclaim (the original defect) would falsely reclaim every
 /// present-but-slow predecessor.
 const CHAIN_DEADLINE_US: u16 = 60;
@@ -276,7 +276,7 @@ fn gread_profile_per_target_selects_distinct_slots(baud_idx: u8) {
     });
     sim.servo_table_mut(1, |t| {
         t.identity.common.firmware_version = 0x77;
-        // Servo 2 answers from slot 3 -- per-target slot selection.
+        // Servo 2 answers from slot 3 - per-target slot selection.
         t.profile.slots.profile_words[3 * 8] =
             SpanWord::new(FIRMWARE_VERSION, 1).unwrap().to_bits();
     });
@@ -411,7 +411,7 @@ fn error_status_keeps_chain_alive(baud_idx: u8) {
     let (res2, data2) = by_id(2);
     assert_eq!(res2, ResultCode::Range, "out-of-range span -> error status");
     assert!(data2.is_empty(), "error status has empty payload");
-    // Slot 2 follows normally -- only silence reclaims (protocol sec 5).
+    // Slot 2 follows normally - only silence reclaims (protocol sec 5).
     let (res3, data3) = by_id(3);
     assert_eq!(res3, ResultCode::Ok);
     assert_eq!(data3, 0x9999u16.to_le_bytes());

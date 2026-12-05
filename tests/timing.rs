@@ -3,7 +3,7 @@
 //!
 //! The `Sim` dispatches with a ZERO CPU-time model: dispatch and CRC are
 //! instantaneous, so every tick here is pure wire/scheduling time. These are
-//! therefore SEQUENCING assertions -- they pin reply gap behaviour, chain-gap
+//! therefore SEQUENCING assertions - they pin reply gap behaviour, chain-gap
 //! ordering, and drift tolerance against the ideal sim clock. Wall-clock
 //! turnaround (the ~41 us projection) is the bench's job, not this suite.
 

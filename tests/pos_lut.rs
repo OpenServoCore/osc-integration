@@ -3,9 +3,8 @@
 //! identity behind, the unsaved bit a COMMIT sets, the table's place in
 //! the CALIB image through SAVE, reboot, torn saves, rot and FACTORY, and the
 //! kernel's endstop against the plant rig with the table LIVE. The mg90-a
-//! table (`support`) is the same 256 points the core unit tests carry
-//! (bringup captures/mg90/pos-lut-mg90-a-grid.json), pinned to the Python
-//! reference by CRC.
+//! table (`support`) is the same 256 points the core unit tests carry. It is
+//! fitted from a bench capture and pinned to the Python reference by CRC.
 
 use osc_integration::WholeTable;
 use osc_integration::plant::{Plant, kernel, last_cmd, lut_live, seed};

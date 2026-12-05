@@ -33,7 +33,7 @@ pub fn status_frame(id: u8, result: ResultCode, data: &[u8]) -> Vec<u8> {
 }
 
 /// Assert a recorded frame is well-formed: LEN covers INST + CRC (protocol sec 3.1) and
-/// the trailing CRC matches osc-CRC over the covered span (protocol sec 3.2 -- the leading
+/// the trailing CRC matches osc-CRC over the covered span (protocol sec 3.2 - the leading
 /// break byte is a no-op).
 pub fn assert_valid(frame: &WireFrame) {
     let b = &frame.bytes;
@@ -47,7 +47,7 @@ pub fn assert_valid(frame: &WireFrame) {
     assert_eq!(want, got, "CRC mismatch on {b:02X?}");
 }
 
-/// [`assert_valid`] as a predicate -- the host-side keep/drop gate for
+/// [`assert_valid`] as a predicate - the host-side keep/drop gate for
 /// unsolicited TEL burst frames (a corrupt frame drops; the stream seq
 /// numbering exposes the gap).
 pub fn frame_crc_ok(frame: &WireFrame) -> bool {

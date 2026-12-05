@@ -60,7 +60,7 @@ fn write_at(id: u8, flags: u8, addr: u16, data: &[u8]) -> Vec<u8> {
 }
 
 /// Write the chunks, draining the ack (a real host waits before the next
-/// frame -- an unspaced second break would abort the staged reply). Leaves
+/// frame - an unspaced second break would abort the staged reply). Leaves
 /// the caller to write `tel_count` and run for the count-ack + burst.
 fn prime_chunks(sim: &mut Sim, c: Chunks) {
     sim.host_send(&write_at(ID5, 0, TEL_CHUNK0_ADDR, &c.to_le_bytes()));

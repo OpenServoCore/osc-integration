@@ -97,9 +97,8 @@ fn cruise(asked: i32, r_q12: u16, seed: u64) -> Cruise {
 /// [`R_OVER_Q12`] stored the boxcar reads [`OVER_RATIO`] x the rotor or
 /// more on the periods that have one, either way round, and the rotor
 /// still cruises within 2 % of the asked speed, as it does with the
-/// plant's own resistance stored. The bench holds its 1530 c/s cruise
-/// legs within 1.5 % on the floor of 93 (bringup
-/// captures/floor-blend-gate, V2 and V5, 24 legs).
+/// plant's own resistance stored. A bench servo holds its 1530 c/s cruise
+/// legs within 1.5 % on the floor of 93, over 24 legs.
 #[test]
 fn a_cruise_holds_the_asked_speed_with_a_back_emf_that_reads_over() {
     for seed in 1..=4u64 {
