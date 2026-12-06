@@ -313,7 +313,7 @@ surface, with one opt-in exception (`budgets`, below). The suite sweeps the
 full baud matrix (0.5 M / 1 M / 2 M / 3 M).
 
 - **budgets** (`budgets.rs`, `--ignored`) - needs the bench image
-  (`osc-dev-v006 scripts/build-image.sh --bench`) flashed, `BENCH_ELF` naming its ELF
+  (`osc-servo-firmware scripts/build-image.sh --bench`) flashed, `BENCH_ELF` naming its ELF
   and `wlink` on the probe. Quiet, hold (with and
   without an approach move), stepping, an OpenLoop sweep, six-field TEL still
   and stepping, and
@@ -326,7 +326,7 @@ full baud matrix (0.5 M / 1 M / 2 M / 3 M).
   ticks), a tick that closed a
   tick-load window apart from all of these, and SLOW-due ticks and SLOW finish ticks as events. Each
   window prints (and with `BUDGET_OUT` saves) its rows in ticks and us and
-  its raw records as it ends; the window image (`osc-dev-v006 scripts/build-image.sh
+  its raw records as it ends; the window image (`osc-servo-firmware scripts/build-image.sh
   --window`, `--features bench-window`) adds gamma(k) for k = 2, 4, 10, 20,
   the ticks of 30 us or more by arm and the longest entry lateness, which
   the standard bench image skips and says so; a red run names the
