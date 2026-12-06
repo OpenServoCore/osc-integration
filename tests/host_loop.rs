@@ -1,5 +1,5 @@
-//! Host-in-the-loop: the production `osc_host` engine scheduling the
-//! production servo stack over the sim wire - both grid columns closed
+//! Host-in-the-loop: the production `osc_bus_controller` engine scheduling
+//! the production servo stack over the sim wire - both grid columns closed
 //! end-to-end with no scripted host bytes. Assertions read decoded events
 //! and table state (spec style), not raw hex.
 
@@ -337,7 +337,7 @@ fn cal_train_is_wire_invisible_to_the_fleet() {
 
 /// One 3M TEL burst through the engine, the adapter's main loop held off
 /// the engine for `stall_us` from the arm. Returns the burst's terminal.
-fn tel_burst_with_stalled_poll(stall_us: u64) -> osc_host::engine::Terminal {
+fn tel_burst_with_stalled_poll(stall_us: u64) -> osc_bus_controller::engine::Terminal {
     // the ident four: held current, differential, duty, pos
     const ROW: Chunks = Chunks::one(I_TICK_COUNTS, 8);
     const SAMPLES: u16 = 160;

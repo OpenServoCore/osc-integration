@@ -8,7 +8,7 @@
 //! threshold.
 
 use osc_adapter_link::request::{Command, Outcome};
-use osc_host::engine::CHAIN_READY_LAG_US;
+use osc_bus_controller::engine::CHAIN_READY_LAG_US;
 use osc_integration::sim::{
     HandlerCost, HostEvent, KernelEvents, KernelLane, KernelLevel, KernelStats, Motion, Sim,
     Source, TelCosts, WireFrame, frame_crc_ok, instruction, status,
