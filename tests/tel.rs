@@ -593,7 +593,7 @@ fn track_rows_stream_in_order_and_loop() {
             "frame {i} payload"
         );
     }
-    let f = StreamFrame::parse(status(burst[1]).1, ROW.row_bytes()).expect("a frame");
+    let f = StreamFrame::parse(status(burst[1]).1.into(), ROW.row_bytes()).expect("a frame");
     assert_eq!((f.seq, f.tick, f.len()), (1, 16, 16));
 
     // An empty track restores the synthesized samples, byte for byte.

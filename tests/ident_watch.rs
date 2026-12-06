@@ -48,7 +48,8 @@ fn watch(baud: BaudRate, motion: Motion, rows: u16, k: u64) -> (usize, u16) {
             && inst.result() == Some(ResultCode::Stream)
             && frame_crc_ok(&f)
         {
-            got += StreamFrame::parse(payload, WATCH.row_bytes()).map_or(0, |p| p.rows().count());
+            got += StreamFrame::parse(payload.into(), WATCH.row_bytes())
+                .map_or(0, |p| p.rows().count());
         }
     }
     (got, sim.tel_drops(s))
