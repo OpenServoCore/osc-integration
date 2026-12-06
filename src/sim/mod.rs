@@ -1,4 +1,4 @@
-//! Discrete-event simulator for the osc-native bus. A single `Sim` owns the
+//! Discrete-event simulator for the OSC bus. A single `Sim` owns the
 //! event queue, the shared half-duplex wire, and a set of boxed `SimServo`s
 //! (real `ServoBus` + real `osc_servo_core` dispatch over sim providers). The wire
 //! model is derived from the measured silicon facts: break framing, one
