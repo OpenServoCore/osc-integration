@@ -292,14 +292,15 @@ golden does not move.
 ## Identification and calibration pins
 
 `osc-ident`, the identification, calibration and tuning tool, is pinned
-in three crates, each with its own `cargo test` in CI. `measure` holds the
-steps, the fits, the rules that turn a run into a constant set and the
-path that installs it: its unit tests, and `osc-ident measure/tests` against the
-rows recorded on the bench servo (`osc-ident measure/testdata`) and against a
-simulated servo over the fake adapter (`osc-ident measure/src/steps/testkit.rs`).
-`osc-ident inputs` (`osc-ident-inputs`) pins the profile and tuning policy
-files, their migration and their resolution.
-`osc-ident cli` pins the commands themselves in its own unit tests.
+in two crates, each with its own `cargo test` in CI. The `osc-ident` library
+holds the steps, the fits, the rules that turn a run into a constant set and
+the path that installs it: its unit tests, and `osc-ident tests/` against the
+rows recorded on the bench servo (`osc-ident testdata/`) and against a
+simulated servo over the fake adapter (`osc-ident src/steps/testkit.rs`).
+The `osc-ident` command (`src/bin/osc-ident/`) pins the commands themselves
+in its own unit tests. `osc-ident config/` (`osc-ident-config`) pins the
+profile and tuning policy files, their migration and their resolution.
+The browser run, `osc-ident-web`, is tested in its own repository.
 
 ## Gear 3 in detail
 
@@ -387,5 +388,5 @@ behind these tests - `tool-burst` shares the exact cycle engine the hot-loop
 test asserts on; `tool-snoop` passively dumps the decoded edge capture when
 a wire artifact needs root-causing. Bus operation (discovery, provisioning,
 rescue) is the job of the `osc-bus` CLI, the bus driver (`osc-bus`, built on
-osc-client), and identification, calibration and tuning that of `osc-ident`
-(`osc-ident cli`), not the bench's.
+osc-client), and identification, calibration and tuning that of the
+`osc-ident` command, not the bench's.
