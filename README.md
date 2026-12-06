@@ -37,7 +37,7 @@ cargo test --features loop-margin --test loop_margin
 
 **The firmware crates come from their `main` branches.** `Cargo.toml` takes them from git, and `Cargo.lock` pins the revision of each. `cargo update` moves the tests to the newest commits.
 
-**Board configs are copies.** Each board image has a board config, `board.toml`. This repository keeps a copy of it in `boards/<board>/board.toml`, and the simulated servos are seeded from that copy. When a board's config changes in its own repository, the copy here has to change too. The `board_facts` and `board_files` tests check the simulated servo against the copy.
+**Board configs come from osc-servo-firmware.** Each board revision has a board config, `boards/<board>/<revision>.toml` in [osc-servo-firmware](https://github.com/OpenServoCore/osc-servo-firmware). This repository takes every file from its `osc-board-config` crate, and the simulated servos are seeded from them; the simulated servo is the osc-dev-v006 Rev. 2A board. A change to a board config reaches the simulation at the next `cargo update -p osc-board-config`. The `board_facts` and `board_files` tests check the simulated servo against the file.
 
 **The kernel trace is a golden recording.** `kernel_trace` compares the kernel's output on each tick with `tests/kernel_trace.golden`. Any change to what the kernel computes makes this test fail. Record the trace again only for an intended change to control or to the TELEMETRY layout:
 

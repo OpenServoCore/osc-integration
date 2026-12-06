@@ -45,7 +45,7 @@ fn write_back(board: &BoardFile) -> Result<(), (Vec<&'static str>, Error)> {
 #[test]
 fn every_board_file_seeds_a_table_the_rules_accept() {
     assert!(
-        BOARD_FILES.iter().any(|b| b.name == "osc-dev-v006"),
+        BOARD_FILES.iter().any(|b| b.name == "osc-dev-v006/2A"),
         "the dev board's file is among them"
     );
     for board in BOARD_FILES {
@@ -59,7 +59,7 @@ fn every_board_file_seeds_a_table_the_rules_accept() {
 fn a_seed_the_rules_refuse_fails_its_write_back() {
     let dev = *BOARD_FILES
         .iter()
-        .find(|b| b.name == "osc-dev-v006")
+        .find(|b| b.name == "osc-dev-v006/2A")
         .unwrap();
     for (defaults, field) in [
         (
