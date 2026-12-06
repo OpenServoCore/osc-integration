@@ -582,9 +582,10 @@ fn tel_rows_hold_one_ticks_values() {
             .map(|n| tel_row(IDENT_RAIL, &tel_sample(n), n))
             .collect();
         for f in &frames {
-            let f = StreamFrame::parse(status(f).1, IDENT_RAIL.row_bytes()).expect("a frame");
+            let f =
+                StreamFrame::parse(status(f).1.into(), IDENT_RAIL.row_bytes()).expect("a frame");
             for (i, row) in f.rows().enumerate() {
-                let n = ticks.iter().position(|t| t == row);
+                let n = ticks.iter().position(|t| row.bytes().eq(t.iter().copied()));
                 assert!(
                     n.is_some(),
                     "start {k} seq {} row {i}: torn {row:02X?}",
