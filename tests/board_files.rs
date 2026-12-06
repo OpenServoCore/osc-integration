@@ -1,4 +1,4 @@
-//! Every servo board file seeds a CONFIG the table's own field rules take:
+//! Every servo board config seeds a CONFIG the table's own field rules take:
 //! the boot seed is stamped past the rules, so a value they refuse would
 //! boot and then refuse its own write-back. Its settle table also reads in
 //! the kernel as its CALIB words read on a host.

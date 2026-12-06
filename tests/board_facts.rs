@@ -1,6 +1,6 @@
-//! What osc-ident reads off a servo instead of a host board file: every
+//! What osc-ident reads off a servo instead of a host board config: every
 //! board fact its steps and rules take, published read-only in CALIB and
-//! equal to the board file the image is built from.
+//! equal to the board config the image is built from.
 
 use control_table::descriptor::FieldDesc;
 use osc_integration::sim::{RamStore, Sim, Source, WireFrame, assert_valid, instruction, status};
@@ -52,7 +52,7 @@ fn word(v: &DeValue<'_>, key: &str) -> u16 {
     n as u16
 }
 
-/// The bytes the servo must publish for `field`, from the board file.
+/// The bytes the servo must publish for `field`, from the board config.
 fn expected(t: &DeTable<'_>, field: &str) -> Vec<u8> {
     let u16le = |key: &str| word(at(t, key), key).to_le_bytes().to_vec();
     match field {
@@ -126,7 +126,7 @@ fn read(sim: &mut Sim, f: &FieldDesc) -> Vec<u8> {
     read_at(sim, f.addr, f.width, f.name)
 }
 
-/// Every fact read off `sim` against the board file.
+/// Every fact read off `sim` against the board config.
 fn assert_publishes_the_board_file(sim: &mut Sim) {
     let fields: Vec<(&str, Option<&FieldDesc>)> = FACTS
         .iter()
@@ -139,10 +139,10 @@ fn assert_publishes_the_board_file(sim: &mut Sim) {
         .collect();
     assert!(
         missing.is_empty(),
-        "the table publishes no {missing:?}: osc-ident would need a host board file for them"
+        "the table publishes no {missing:?}: osc-ident would need a host board config for them"
     );
     let text = board_file();
-    let t = DeTable::parse(&text).expect("the board file parses");
+    let t = DeTable::parse(&text).expect("the board config parses");
     let t = t.get_ref();
     for (name, d) in fields {
         let d = d.expect("checked");
