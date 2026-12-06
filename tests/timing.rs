@@ -1,4 +1,4 @@
-//! Sequencing-time properties of the osc-native transport (transport sec 5;
+//! Sequencing-time properties of the OSC protocol transport (transport sec 5;
 //! protocol sec 5, 6, 8.3).
 //!
 //! The `Sim` dispatches with a ZERO CPU-time model: dispatch and CRC are

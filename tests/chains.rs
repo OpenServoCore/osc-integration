@@ -1,4 +1,4 @@
-//! Coordinated group reads/writes over the osc-native bus (protocol sec 4, 5). Every case
+//! Coordinated group reads/writes over the OSC bus (protocol sec 4, 5). Every case
 //! drives the REAL `ServoBus` + `osc_servo_core` dispatch through the discrete-event
 //! `Sim` and asserts on the decoded shape of the recorded wire frames. Group
 //! payloads are hand-built per protocol sec 4's tables and cross-checked against the

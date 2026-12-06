@@ -380,7 +380,7 @@ fn latched_refires_mid_frame_never_kill_the_trusted_stream(baud_idx: u8) {
 
 #[test]
 fn foreign_baud_garbage_recovers_within_the_data_bound() {
-    // Foreign-baud recovery, specified to the fault contract (osc-native
+    // Foreign-baud recovery, specified to the fault contract (OSC
     // protocol sec 3.4): a probe at a foreign baud rings FE-dense garble, and a
     // phantom header inside it (garbage LEN) claims interior. Instructions
     // following at the servo's own baud feed that interior - and since an
