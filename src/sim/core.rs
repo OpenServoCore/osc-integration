@@ -137,13 +137,13 @@ pub enum Event {
     KernelRetry { servo: usize },
     /// A servo's kernel body reached its tail: the TEL sample and poll.
     KernelTail { servo: usize },
-    /// The attached host engine's tick-compare fired; same generation gate
+    /// The attached bus controller's tick-compare fired; same generation gate
     /// as `Compare`.
-    HostCompare { generation: u64 },
-    /// The host engine's TX span drained - drive its `on_tx_complete`.
-    HostTxDone,
+    BusCompare { generation: u64 },
+    /// The bus controller's TX span drained - drive its `on_tx_complete`.
+    BusTxDone,
     /// The adapter's break-detector service: mark the last ringed byte.
-    HostMark,
+    BusMark,
     /// A servo's bootloader reply left: it resets, toward the app if `app`.
     BootReset { servo: usize, app: bool },
 }

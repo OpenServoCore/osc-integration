@@ -105,7 +105,7 @@ fn every_command_round_trips() {
     let to_boot = (ResetFlags::BOOTLOADER | ResetFlags::BAUD).bits();
     let m1 = TbBaud::B1000000 as u32;
     assert_eq!(one(&mut sim, Cmd::Reset, m1, to_boot, &[]).0, OK);
-    sim.set_host_baud(BaudRate::B1000000);
+    sim.set_bus_baud(BaudRate::B1000000);
     assert!(ask(&mut sim, &req(Cmd::Info, 0, 0, &[])).is_empty());
     select(&mut sim);
     assert_eq!(one(&mut sim, Cmd::Reset, 0, 0, &[]).0, OK);

@@ -1,13 +1,13 @@
-//! Host-in-the-loop: the production `osc_bus_controller` engine over sim
-//! providers, closing both columns of the grid inside the DES - production
-//! host scheduling against the production servo stack on one modeled wire.
+//! Bus controller in the loop: the production `osc_bus_controller` engine over
+//! sim providers, closing both columns of the grid inside the DES - production
+//! bus scheduling against the production servo stack on one modeled wire.
 //!
 //! The provider shapes mirror `providers.rs` (shared `Rc` state the `Sim`
-//! also holds): the host ring is fed by the same wire deliveries the servo
-//! rings get (minus the host's own TX - the no-echo contract), every break
-//! it hears is marked [`HOST_MARK_LAG_US`] after the break ends (the
+//! also holds): the controller's ring is fed by the same wire deliveries the
+//! servo rings get (minus its own TX - the no-echo contract), every break
+//! it hears is marked [`BUS_MARK_LAG_US`] after the break ends (the
 //! adapter's break detector and its service), the deadline schedules
-//! `HostCompare` events, and the TX wire schedules the same
+//! `BusCompare` events, and the TX wire schedules the same
 //! `WireBreak`/`WireData` events a scripted `host_send` would. The frame
 //! store stands in for the adapter's request buffer: the wire sends from
 //! it and checks at the last byte that the span did not change.
@@ -30,7 +30,7 @@ use super::providers::{BaudState, DeadlineState, RingBytes, RingState};
 
 /// One engine event, copied out of the ring for the harness.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HostEvent {
+pub enum BusEvent {
     Status {
         slot: u8,
         id: u8,
@@ -50,7 +50,7 @@ pub enum HostEvent {
 /// engine's class, reads the ring count. The silicon body measures 0.6 us
 /// at most; a mark is exact while it lands before the next byte (one
 /// byte-time, 3.3 us at 3M).
-pub const HOST_MARK_LAG_US: u64 = 3;
+pub const BUS_MARK_LAG_US: u64 = 3;
 
 /// The adapter's mark buffer depth (`RxRing::marks`).
 const MARKS_LEN: usize = 256;
@@ -150,17 +150,17 @@ impl StoreState {
     }
 }
 
-pub struct HostStore(pub Rc<StoreState>);
+pub struct BusStore(pub Rc<StoreState>);
 
-impl FrameStore for HostStore {
+impl FrameStore for BusStore {
     fn bytes(&mut self, range: Range<usize>) -> &mut [u8] {
         self.0.slice(range)
     }
 }
 
-pub struct HostRing(pub Rc<RingState>, pub Rc<MarkState>);
+pub struct BusRing(pub Rc<RingState>, pub Rc<MarkState>);
 
-impl RxRing for HostRing {
+impl RxRing for BusRing {
     type Bytes = RingBytes;
     type Marks = Marks;
 
@@ -183,14 +183,14 @@ impl RxRing for HostRing {
     }
 }
 
-/// Crystal-clocked host deadline: the sim clock IS the host clock (no
+/// Crystal-clocked bus controller deadline: the sim clock IS its clock (no
 /// skew - the host is the syntonization root).
-pub struct HostDeadline {
+pub struct BusDeadline {
     core: Rc<RefCell<Core>>,
     state: Rc<DeadlineState>,
 }
 
-impl Deadline for HostDeadline {
+impl Deadline for BusDeadline {
     const TICKS_PER_US: u32 = TICKS_PER_US as u32;
 
     fn now(&self) -> u32 {
@@ -209,7 +209,7 @@ impl Deadline for HostDeadline {
         };
         self.core
             .borrow_mut()
-            .schedule(Event::HostCompare { generation }, sim_now + delta);
+            .schedule(Event::BusCompare { generation }, sim_now + delta);
     }
 
     fn cancel(&mut self) {
@@ -217,11 +217,11 @@ impl Deadline for HostDeadline {
     }
 }
 
-/// The host's TX onto the shared wire. Break/byte events mirror the
+/// The bus controller's TX onto the shared wire. Break/byte events mirror the
 /// scripted `host_send` path; the frame record finalizes off scheduled
 /// `HostFrameEnd` events so bare CAL-train breaks and full frames both
 /// record like their scripted twins.
-pub struct HostWire {
+pub struct BusWire {
     core: Rc<RefCell<Core>>,
     baud: Rc<BaudState>,
     store: Rc<StoreState>,
@@ -235,7 +235,7 @@ pub struct HostWire {
     low_since: Cell<Option<u64>>,
 }
 
-impl TxWire for HostWire {
+impl TxWire for BusWire {
     fn claim(&mut self) {
         let now = self.core.borrow().now();
         self.tx_cursor.set(self.tx_cursor.get().max(now));
@@ -265,7 +265,7 @@ impl TxWire for HostWire {
         self.bare_break.set(Some(end));
     }
 
-    // The host ring leaves out the host's own bytes by talker and is never
+    // The controller's ring leaves out its own bytes by talker and is never
     // muted, so the end of a send has no receiver to turn on.
     fn send(&mut self, span: &[u8], _after: AfterSend) {
         let at = (span.as_ptr() as usize).wrapping_sub(self.store.bytes.get() as usize);
@@ -297,7 +297,7 @@ impl TxWire for HostWire {
         let end = start + span.len() as u64 * bt;
         c.claim(Talker::Host, start, end);
         c.schedule(Event::HostFrameEnd, end);
-        c.schedule(Event::HostTxDone, end);
+        c.schedule(Event::BusTxDone, end);
         self.tx_cursor.set(end);
     }
 
@@ -331,9 +331,9 @@ impl TxWire for HostWire {
     }
 }
 
-pub struct HostUsart(pub Rc<BaudState>);
+pub struct BusUsart(pub Rc<BaudState>);
 
-impl UsartBaud for HostUsart {
+impl UsartBaud for BusUsart {
     fn apply(&mut self, baud: BaudRate) {
         self.0.apply(baud);
     }
@@ -356,7 +356,7 @@ impl UsartBaud for HostUsart {
     }
 }
 
-/// The instrument side of the sim host.
+/// The instrument side of the sim's bus controller.
 #[cfg(feature = "bench")]
 pub mod bench {
     use osc_bus_controller::traits::DRAIN_MAX;
@@ -365,9 +365,9 @@ pub mod bench {
     /// Edge capture has no sim model (hardware-stamped pin transitions are
     /// silicon-only by nature): drains answer empty, honestly.
     #[derive(Default)]
-    pub struct HostEdges;
+    pub struct BusEdges;
 
-    impl EdgeCapture for HostEdges {
+    impl EdgeCapture for BusEdges {
         fn drain_falls(&mut self, _out: &mut heapless::Vec<u16, DRAIN_MAX>, _max: usize) {}
         fn drain_rises(&mut self, _out: &mut heapless::Vec<u16, DRAIN_MAX>, _max: usize) {}
         fn overflow(&self) -> bool {
@@ -377,35 +377,35 @@ pub mod bench {
     }
 }
 
-/// Provider bundle for the sim-hosted engine.
-pub struct SimHostProviders;
+/// Provider bundle for the sim's bus controller.
+pub struct SimBusProviders;
 
-impl Providers for SimHostProviders {
-    type Ring = HostRing;
-    type Deadline = HostDeadline;
-    type Tx = HostWire;
-    type Baud = HostUsart;
-    type Store = HostStore;
+impl Providers for SimBusProviders {
+    type Ring = BusRing;
+    type Deadline = BusDeadline;
+    type Tx = BusWire;
+    type Baud = BusUsart;
+    type Store = BusStore;
     #[cfg(feature = "bench")]
-    type Edges = bench::HostEdges;
+    type Edges = bench::BusEdges;
 }
 
-/// The attached host: the production engine plus the shared handles the
-/// `Sim` feeds during wire delivery.
-pub struct SimHost {
-    pub bus: BusController<SimHostProviders>,
+/// The attached bus controller: the production engine plus the shared
+/// handles the `Sim` feeds during wire delivery.
+pub struct SimBusController {
+    pub bus: BusController<SimBusProviders>,
     pub ring: Rc<RingState>,
     pub marks: Rc<MarkState>,
-    /// Break end to mark, ticks ([`HOST_MARK_LAG_US`] unless a scenario
+    /// Break end to mark, ticks ([`BUS_MARK_LAG_US`] unless a scenario
     /// overrides it).
     pub mark_lag: u64,
     pub deadline: Rc<DeadlineState>,
     pub baud: Rc<BaudState>,
     pub store: Rc<StoreState>,
-    pub events: Vec<HostEvent>,
+    pub events: Vec<BusEvent>,
 }
 
-impl SimHost {
+impl SimBusController {
     pub fn build(core: &Rc<RefCell<Core>>, rate: BaudRate) -> Self {
         let ring = RingState::new();
         let marks = MarkState::new();
@@ -413,12 +413,12 @@ impl SimHost {
         let baud = BaudState::new(rate);
         let store = StoreState::new();
         let bus = BusController::new(
-            HostRing(ring.clone(), marks.clone()),
-            HostDeadline {
+            BusRing(ring.clone(), marks.clone()),
+            BusDeadline {
                 core: core.clone(),
                 state: deadline.clone(),
             },
-            HostWire {
+            BusWire {
                 core: core.clone(),
                 baud: baud.clone(),
                 store: store.clone(),
@@ -426,15 +426,15 @@ impl SimHost {
                 bare_break: Cell::new(None),
                 low_since: Cell::new(None),
             },
-            HostUsart(baud.clone()),
-            HostStore(store.clone()),
+            BusUsart(baud.clone()),
+            BusStore(store.clone()),
             rate,
         );
         Self {
             bus,
             ring,
             marks,
-            mark_lag: HOST_MARK_LAG_US * TICKS_PER_US,
+            mark_lag: BUS_MARK_LAG_US * TICKS_PER_US,
             deadline,
             baud,
             store,

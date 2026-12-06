@@ -1,10 +1,10 @@
-//! Host-in-the-loop: the production `osc_bus_controller` engine scheduling
-//! the production servo stack over the sim wire - both grid columns closed
-//! end-to-end with no scripted host bytes. Assertions read decoded events
-//! and table state (spec style), not raw hex.
+//! Bus controller in the loop: the production `osc_bus_controller` engine
+//! scheduling the production servo stack over the sim wire - both grid
+//! columns closed end-to-end with no scripted host bytes. Assertions read
+//! decoded events and table state (spec style), not raw hex.
 
 use osc_adapter_link::request::{Command, Outcome};
-use osc_integration::sim::{HOST_MARK_LAG_US, HostEvent, Sim, Source, assert_valid};
+use osc_integration::sim::{BUS_MARK_LAG_US, BusEvent, Sim, Source, assert_valid};
 use osc_protocol::build;
 use osc_protocol::wire::{Id, Inst, Opcode, ResultCode, UID_LEN};
 use osc_servo_abi::baud::BaudRate;
@@ -30,10 +30,10 @@ fn status_result(inst: u8) -> Option<ResultCode> {
 #[test]
 fn ping_round_trips_through_the_engine() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     sim.add_servo(ID5);
 
-    sim.host_submit(ping(ID5)).unwrap();
+    sim.bus_submit(ping(ID5)).unwrap();
     let frames = sim.run();
 
     // Both wire frames are real and valid: the engine's instruction and the
@@ -44,10 +44,10 @@ fn ping_round_trips_through_the_engine() {
     assert_valid(&frames[0]);
     assert_valid(&frames[1]);
 
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert_eq!(ev.len(), 2, "{ev:#?}");
     match &ev[0] {
-        HostEvent::Status {
+        BusEvent::Status {
             slot,
             id,
             inst,
@@ -60,7 +60,7 @@ fn ping_round_trips_through_the_engine() {
         other => panic!("expected Status, got {other:?}"),
     }
     match &ev[1] {
-        HostEvent::Done(t) => {
+        BusEvent::Done(t) => {
             assert_eq!(t.outcome, Outcome::Complete);
             assert_eq!(t.evidence.statuses, 1);
             assert_eq!(t.evidence.garble, 0);
@@ -72,22 +72,22 @@ fn ping_round_trips_through_the_engine() {
 #[test]
 fn write_acks_and_reads_back() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     let s = sim.add_servo(ID5);
 
     let mut p = [0u8; 16];
     let val = 0x0B0B_0B0Bu32;
     let n = build::write(&mut p, GOAL_VELOCITY, &val.to_le_bytes()).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::new(ID5),
         inst: Inst::instruction(Opcode::Write, 0),
         payload: &p[..n],
     })
     .unwrap();
     sim.run();
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert!(
-        matches!(&ev[1], HostEvent::Done(t) if t.outcome == Outcome::Complete),
+        matches!(&ev[1], BusEvent::Done(t) if t.outcome == Outcome::Complete),
         "{ev:#?}"
     );
     assert_eq!(
@@ -96,16 +96,16 @@ fn write_acks_and_reads_back() {
     );
 
     let n = build::read(&mut p, GOAL_VELOCITY, 4).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::new(ID5),
         inst: Inst::instruction(Opcode::Read, 0),
         payload: &p[..n],
     })
     .unwrap();
     sim.run();
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     match &ev[0] {
-        HostEvent::Status { payload, .. } => {
+        BusEvent::Status { payload, .. } => {
             assert_eq!(payload.as_slice(), &val.to_le_bytes());
         }
         other => panic!("expected Status, got {other:?}"),
@@ -115,12 +115,12 @@ fn write_acks_and_reads_back() {
 #[test]
 fn noreply_write_is_sent_and_applied() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     let s = sim.add_servo(ID5);
 
     let mut p = [0u8; 16];
     let n = build::write(&mut p, GOAL_VELOCITY, &0x11223344u32.to_le_bytes()).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::new(ID5),
         inst: Inst::instruction(Opcode::Write, Inst::FLAG_NOREPLY),
         payload: &p[..n],
@@ -128,9 +128,9 @@ fn noreply_write_is_sent_and_applied() {
     .unwrap();
     let frames = sim.run();
 
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert_eq!(ev.len(), 1, "no status for NOREPLY: {ev:#?}");
-    assert!(matches!(&ev[0], HostEvent::Done(t) if t.outcome == Outcome::Sent));
+    assert!(matches!(&ev[0], BusEvent::Done(t) if t.outcome == Outcome::Sent));
     assert_eq!(
         sim.servo_table(s, |t| t.control.lifecycle.goal_velocity),
         0x11223344
@@ -141,7 +141,7 @@ fn noreply_write_is_sent_and_applied() {
 #[test]
 fn gread_chains_the_fleet_in_slot_order() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     for id in [1u8, 2, 3] {
         sim.add_servo(id);
     }
@@ -149,7 +149,7 @@ fn gread_chains_the_fleet_in_slot_order() {
     let mut p = [0u8; 16];
     let ids = [Id::new(1), Id::new(2), Id::new(3)];
     let n = build::gread_uniform(&mut p, GOAL_VELOCITY, 4, &ids).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::BROADCAST,
         inst: Inst::instruction(Opcode::Gread, 0),
         payload: &p[..n],
@@ -157,11 +157,11 @@ fn gread_chains_the_fleet_in_slot_order() {
     .unwrap();
     sim.run();
 
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert_eq!(ev.len(), 4, "{ev:#?}");
     for (k, want_id) in [1u8, 2, 3].iter().enumerate() {
         match &ev[k] {
-            HostEvent::Status {
+            BusEvent::Status {
                 slot, id, payload, ..
             } => {
                 assert_eq!((*slot, *id), (k as u8, *want_id));
@@ -170,30 +170,30 @@ fn gread_chains_the_fleet_in_slot_order() {
             other => panic!("expected Status, got {other:?}"),
         }
     }
-    assert!(matches!(&ev[3], HostEvent::Done(t) if t.outcome == Outcome::Complete));
+    assert!(matches!(&ev[3], BusEvent::Done(t) if t.outcome == Outcome::Complete));
 }
 
 /// 3M GREAD of four servos: slot k's break follows slot k-1's last byte,
-/// the tightest spacing a host hears. Statuses delivered.
+/// the tightest spacing the bus controller hears. Statuses delivered.
 fn gread_3m_statuses(mark_lag_us: f64) -> u16 {
     let mut sim = Sim::new(BaudRate::B3000000);
-    sim.attach_host();
-    sim.set_host_mark_lag_us(mark_lag_us);
+    sim.attach_bus_controller();
+    sim.set_bus_mark_lag_us(mark_lag_us);
     let ids = [1u8, 2, 3, 4].map(Id::new);
     for id in ids {
         sim.add_servo(id.as_byte());
     }
     let mut p = [0u8; 16];
     let n = build::gread_uniform(&mut p, GOAL_VELOCITY, 4, &ids).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::BROADCAST,
         inst: Inst::instruction(Opcode::Gread, 0),
         payload: &p[..n],
     })
     .unwrap();
     sim.run();
-    match sim.host_events().last() {
-        Some(HostEvent::Done(t)) => t.evidence.statuses,
+    match sim.bus_events().last() {
+        Some(BusEvent::Done(t)) => t.evidence.statuses,
         other => panic!("expected Done, got {other:?}"),
     }
 }
@@ -205,22 +205,22 @@ fn gread_3m_statuses(mark_lag_us: f64) -> u16 {
 /// late they do not.
 #[test]
 fn a_3m_chain_resolves_every_slot_while_marks_land_inside_a_byte_time() {
-    assert_eq!(gread_3m_statuses(HOST_MARK_LAG_US as f64), 4);
+    assert_eq!(gread_3m_statuses(BUS_MARK_LAG_US as f64), 4);
     assert!(gread_3m_statuses(3.5) < 4);
 }
 
 #[test]
 fn absent_servo_times_out() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     sim.add_servo(ID5);
 
-    sim.host_submit(ping(9)).unwrap();
+    sim.bus_submit(ping(9)).unwrap();
     sim.run();
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert_eq!(ev.len(), 1);
     assert!(
-        matches!(&ev[0], HostEvent::Done(t) if t.outcome == Outcome::Timeout { slot: 0 }),
+        matches!(&ev[0], BusEvent::Done(t) if t.outcome == Outcome::Timeout { slot: 0 }),
         "{ev:#?}"
     );
 }
@@ -228,7 +228,7 @@ fn absent_servo_times_out() {
 #[test]
 fn enum_exact_prefix_elects_the_sole_matcher() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     let a = sim.add_servo(1);
     sim.add_servo(2);
     sim.seed_servo_uid(a, [0xA1; UID_LEN]);
@@ -236,7 +236,7 @@ fn enum_exact_prefix_elects_the_sole_matcher() {
 
     let mut p = [0u8; 24];
     let n = build::mgmt_enum(&mut p, 128, &[0xA1; UID_LEN]).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::BROADCAST,
         inst: Inst::instruction(Opcode::Mgmt, 0),
         payload: &p[..n],
@@ -244,10 +244,10 @@ fn enum_exact_prefix_elects_the_sole_matcher() {
     .unwrap();
     sim.run();
 
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert_eq!(ev.len(), 2, "{ev:#?}");
     match &ev[0] {
-        HostEvent::Status { id, payload, .. } => {
+        BusEvent::Status { id, payload, .. } => {
             assert_eq!(*id, 1);
             assert_eq!(payload.as_slice(), &[0xA1; UID_LEN]);
         }
@@ -255,7 +255,7 @@ fn enum_exact_prefix_elects_the_sole_matcher() {
     }
     // Collect completes at the quiet horizon; one matcher, no garble.
     match &ev[1] {
-        HostEvent::Done(t) => {
+        BusEvent::Done(t) => {
             assert_eq!(t.outcome, Outcome::Complete);
             assert_eq!(t.evidence.statuses, 1);
             assert!(!t.evidence.garble_after_last_frame);
@@ -266,52 +266,52 @@ fn enum_exact_prefix_elects_the_sole_matcher() {
     // A prefix nobody carries: quiet completion with zero statuses - the
     // walk's empty-subtree verdict.
     let n = build::mgmt_enum(&mut p, 128, &[0x77; UID_LEN]).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::BROADCAST,
         inst: Inst::instruction(Opcode::Mgmt, 0),
         payload: &p[..n],
     })
     .unwrap();
     sim.run();
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert!(
-        matches!(&ev[0], HostEvent::Done(t) if t.outcome == Outcome::Complete && t.evidence.statuses == 0),
+        matches!(&ev[0], BusEvent::Done(t) if t.outcome == Outcome::Complete && t.evidence.statuses == 0),
         "{ev:#?}"
     );
 }
 
 #[test]
-fn rescue_verb_reunites_host_and_fleet_at_the_rescue_rate() {
+fn rescue_verb_reunites_bus_controller_and_fleet_at_the_rescue_rate() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     sim.add_servo(ID5);
 
-    sim.host_submit(Command::Rescue).unwrap();
+    sim.bus_submit(Command::Rescue).unwrap();
     sim.run();
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert!(
-        matches!(&ev[0], HostEvent::Done(t) if t.outcome == Outcome::Sent),
+        matches!(&ev[0], BusEvent::Done(t) if t.outcome == Outcome::Sent),
         "{ev:#?}"
     );
 
     // Both ends dropped to 0.5M together: a ping now round-trips (the
     // engine also spent its post-rescue pacing gap first).
-    sim.host_submit(ping(ID5)).unwrap();
+    sim.bus_submit(ping(ID5)).unwrap();
     sim.run();
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert_eq!(ev.len(), 2, "{ev:#?}");
-    assert!(matches!(&ev[1], HostEvent::Done(t) if t.outcome == Outcome::Complete));
+    assert!(matches!(&ev[1], BusEvent::Done(t) if t.outcome == Outcome::Complete));
 }
 
 #[test]
 fn cal_train_is_wire_invisible_to_the_fleet() {
     let mut sim = Sim::new(BaudRate::B1000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     let s = sim.add_servo(ID5);
 
     let mut p = [0u8; 8];
     let n = build::mgmt_cal(&mut p, 400, 4).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::BROADCAST,
         inst: Inst::instruction(Opcode::Mgmt, 0),
         payload: &p[..n],
@@ -319,9 +319,9 @@ fn cal_train_is_wire_invisible_to_the_fleet() {
     .unwrap();
     let frames = sim.run();
 
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     assert!(
-        matches!(&ev[0], HostEvent::Done(t) if t.outcome == Outcome::Sent),
+        matches!(&ev[0], BusEvent::Done(t) if t.outcome == Outcome::Sent),
         "{ev:#?}"
     );
     // The announce plus gaps + 1 = 5 bare ruler marks, all host-sourced.
@@ -342,37 +342,37 @@ fn tel_burst_with_stalled_poll(stall_us: u64) -> osc_bus_controller::engine::Ter
     const ROW: Chunks = Chunks::one(I_TICK_COUNTS, 8);
     const SAMPLES: u16 = 160;
     let mut sim = Sim::new(BaudRate::B3000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     sim.add_servo(ID5);
     let mut p = [0u8; 16];
     let n = build::write(&mut p, TEL_CHUNK0_ADDR, &ROW.to_le_bytes()).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::new(ID5),
         inst: Inst::instruction(Opcode::Write, 0),
         payload: &p[..n],
     })
     .unwrap();
     sim.run();
-    sim.host_events();
+    sim.bus_events();
 
     let n = build::write(&mut p, TEL_COUNT, &SAMPLES.to_le_bytes()).unwrap();
-    sim.host_submit(Command::ExchangeStream {
+    sim.bus_submit(Command::ExchangeStream {
         id: Id::new(ID5),
         inst: Inst::instruction(Opcode::Write, 0),
         payload: &p[..n],
         window_us: 100_000,
     })
     .unwrap();
-    sim.stall_host_poll(stall_us);
+    sim.stall_bus_poll(stall_us);
     sim.run();
-    match sim.host_events().pop() {
-        Some(HostEvent::Done(t)) => t,
+    match sim.bus_events().pop() {
+        Some(BusEvent::Done(t)) => t,
         other => panic!("expected Done, got {other:?}"),
     }
 }
 
 #[test]
-fn a_stalled_host_poll_reports_the_tel_ring_lap() {
+fn a_stalled_bus_poll_reports_the_tel_ring_lap() {
     let clean = tel_burst_with_stalled_poll(0);
     assert_eq!(clean.outcome, Outcome::Complete);
     assert_eq!((clean.evidence.laps, clean.evidence.garble), (0, 0));

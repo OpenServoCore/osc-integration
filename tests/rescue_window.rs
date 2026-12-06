@@ -241,20 +241,20 @@ fn traffic_at_500k_never_rescues() {
     }
 }
 
-/// protocol sec 8.1: the host engine's rescue (its `RESCUE_HOLD_US` hold)
+/// protocol sec 8.1: the bus controller's rescue (its `RESCUE_HOLD_US` hold)
 /// switches the servo at every rate and sampler phase, and the declaration
 /// comes inside the 800 us bound.
 #[test]
-fn host_rescue_hold_switches_the_servo() {
+fn bus_controller_rescue_hold_switches_the_servo() {
     for rate in RATES {
         for phase in 0..PERIOD {
             let mut sim = Sim::new(rate);
-            sim.attach_host();
+            sim.attach_bus_controller();
             let s = sim.add_servo(ID5);
             sim.set_line_sample_phase(phase);
             sim.idle(1_000);
             let start = sim.now_us() * T;
-            sim.host_submit(osc_adapter_link::request::Command::Rescue)
+            sim.bus_submit(osc_adapter_link::request::Command::Rescue)
                 .unwrap();
             sim.run();
             let d = sim.rescue_declarations(s).first().map(|&t| t - start);
