@@ -20,7 +20,7 @@ fn main() {
 
     let mut out = String::new();
     let mut list = String::from(
-        "/// Every servo board file under `boards`, as its mirror seeds it.\n\
+        "/// Every servo board config under `boards`, as its mirror seeds it.\n\
          pub const BOARD_FILES: &[BoardFile] = &[\n",
     );
     for name in &names {
@@ -31,7 +31,7 @@ fn main() {
             .to_uppercase()
             .replace('-', "_");
         let file = boards.join(name).join("board.toml");
-        let mirror = osc_board_file::emit_sim_mirror(&file, &prefix).unwrap_or_else(|e| {
+        let mirror = osc_board_spec::emit_sim_mirror(&file, &prefix).unwrap_or_else(|e| {
             eprintln!("{name}/{e}");
             std::process::exit(1)
         });

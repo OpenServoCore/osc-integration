@@ -37,7 +37,7 @@ cargo test --features loop-margin --test loop_margin
 
 **The firmware crates come from their `main` branches.** `Cargo.toml` takes them from git, and `Cargo.lock` pins the revision of each. `cargo update` moves the tests to the newest commits.
 
-**Board files are copies.** Each board image has a `board.toml`. This repository keeps a copy of it in `boards/<board>/board.toml`, and the simulated servos are seeded from that copy. When a board's file changes in its own repository, the copy here has to change too. The `board_facts` and `board_files` tests check the simulated servo against the copy.
+**Board configs are copies.** Each board image has a board config, `board.toml`. This repository keeps a copy of it in `boards/<board>/board.toml`, and the simulated servos are seeded from that copy. When a board's config changes in its own repository, the copy here has to change too. The `board_facts` and `board_files` tests check the simulated servo against the copy.
 
 **The kernel trace is a golden recording.** `kernel_trace` compares the kernel's output on each tick with `tests/kernel_trace.golden`. Any change to what the kernel computes makes this test fail. Record the trace again only for an intended change to control or to the TELEMETRY layout:
 
