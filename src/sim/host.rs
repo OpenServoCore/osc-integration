@@ -1,6 +1,6 @@
-//! Host-in-the-loop: the production `osc_host` engine over sim providers,
-//! closing both columns of the grid inside the DES - production host
-//! scheduling against the production servo stack on one modeled wire.
+//! Host-in-the-loop: the production `osc_bus_controller` engine over sim
+//! providers, closing both columns of the grid inside the DES - production
+//! host scheduling against the production servo stack on one modeled wire.
 //!
 //! The provider shapes mirror `providers.rs` (shared `Rc` state the `Sim`
 //! also holds): the host ring is fed by the same wire deliveries the servo
@@ -18,10 +18,10 @@ use std::rc::Rc;
 use std::vec::Vec;
 
 use dma_buffers::ring::Ring;
-use osc_host::engine::{HostBus, Terminal};
-use osc_host::pipe::REQUEST_BUFFER_LEN;
-use osc_host::traits::{
-    AfterSend, Deadline, FrameStore, Providers, RateRefused, RxRing, TxWire, UsartBaud,
+use osc_bus_controller::engine::{BusController, Terminal};
+use osc_bus_controller::traits::{
+    AfterSend, Deadline, FrameStore, Providers, REQUEST_BUFFER_LEN, RateRefused, RxRing, TxWire,
+    UsartBaud,
 };
 use osc_servo_abi::baud::BaudRate;
 
@@ -359,8 +359,8 @@ impl UsartBaud for HostUsart {
 /// The instrument side of the sim host.
 #[cfg(feature = "bench")]
 pub mod bench {
-    use osc_host::link::DRAIN_MAX;
-    use osc_host::traits::EdgeCapture;
+    use osc_bus_controller::traits::DRAIN_MAX;
+    use osc_bus_controller::traits::EdgeCapture;
 
     /// Edge capture has no sim model (hardware-stamped pin transitions are
     /// silicon-only by nature): drains answer empty, honestly.
@@ -393,7 +393,7 @@ impl Providers for SimHostProviders {
 /// The attached host: the production engine plus the shared handles the
 /// `Sim` feeds during wire delivery.
 pub struct SimHost {
-    pub bus: HostBus<SimHostProviders>,
+    pub bus: BusController<SimHostProviders>,
     pub ring: Rc<RingState>,
     pub marks: Rc<MarkState>,
     /// Break end to mark, ticks ([`HOST_MARK_LAG_US`] unless a scenario
@@ -412,7 +412,7 @@ impl SimHost {
         let deadline = DeadlineState::new();
         let baud = BaudState::new(rate);
         let store = StoreState::new();
-        let bus = HostBus::new(
+        let bus = BusController::new(
             HostRing(ring.clone(), marks.clone()),
             HostDeadline {
                 core: core.clone(),

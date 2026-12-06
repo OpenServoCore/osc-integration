@@ -207,7 +207,7 @@ impl Track {
 }
 
 struct LinkRig {
-    server: osc_host::link::LinkServer,
+    server: osc_adapter_core::link::LinkServer,
     out: RecordLog,
     /// Where the bytes sent and not yet taken are in the host's frame
     /// store: the start of a request.
@@ -216,9 +216,9 @@ struct LinkRig {
 
 /// Records append verbatim (length-prefixed already): the sink IS the pipe's
 /// outbound byte stream. It always has room.
-struct RecordLog(Vec<u8>, [u8; osc_host::link::MAX_RESPONSE]);
+struct RecordLog(Vec<u8>, [u8; osc_adapter_core::link::MAX_RESPONSE]);
 
-impl osc_host::link::RecordSink for RecordLog {
+impl osc_adapter_core::link::RecordSink for RecordLog {
     fn record(&mut self, build: impl FnOnce(&mut [u8]) -> usize) -> bool {
         let n = build(&mut self.1);
         self.0.extend_from_slice(&self.1[..n]);
@@ -291,17 +291,18 @@ impl Sim {
     pub fn host_submit(
         &mut self,
         cmd: osc_adapter_link::request::Command<'_>,
-    ) -> Result<(), osc_host::engine::SubmitError> {
+    ) -> Result<(), osc_bus_controller::engine::SubmitError> {
         let h = self.host.as_mut().expect("host attached");
         // Clear of the frame the engine still sends from, so a submit it
         // refuses as busy changes no byte on the wire.
         let at = match h.bus.held() {
-            Some(f) if f.at < osc_host::pipe::REQUEST_BUFFER_LEN / 2 => {
-                osc_host::pipe::REQUEST_BUFFER_LEN / 2 + osc_host::engine::TB_HEAD
+            Some(f) if f.at < osc_bus_controller::traits::REQUEST_BUFFER_LEN / 2 => {
+                osc_bus_controller::traits::REQUEST_BUFFER_LEN / 2
+                    + osc_bus_controller::engine::TB_HEAD
             }
-            _ => osc_host::engine::TB_HEAD,
+            _ => osc_bus_controller::engine::TB_HEAD,
         };
-        let req = osc_host::engine::stage(cmd, &mut h.bus, at);
+        let req = osc_bus_controller::engine::stage(cmd, &mut h.bus, at);
         let r = h.bus.submit(req);
         self.host_pump();
         r
@@ -329,16 +330,16 @@ impl Sim {
         assert!(self.link.is_none(), "link already attached");
         self.link = Some(LinkRig {
             // Stands in for a LinkE: queued adapter requests go unserved.
-            server: osc_host::link::LinkServer::new(
+            server: osc_adapter_core::link::LinkServer::new(
                 osc_adapter_link::record::FEATURE_RAILS
                     | osc_adapter_link::record::FEATURE_ADAPTER_IAP
                     | osc_adapter_link::record::FEATURE_TINYBOOT,
-                osc_host::link::Rails {
+                osc_adapter_core::link::Rails {
                     present: 0b11,
                     boot: 0b11,
                 },
             ),
-            out: RecordLog(Vec::new(), [0; osc_host::link::MAX_RESPONSE]),
+            out: RecordLog(Vec::new(), [0; osc_adapter_core::link::MAX_RESPONSE]),
             pending: 0..0,
         });
     }
@@ -357,7 +358,7 @@ impl Sim {
             end = held.map_or(0, |h| h.max(end));
             start = end;
         }
-        if end + bytes.len() + 2 > osc_host::pipe::REQUEST_BUFFER_LEN {
+        if end + bytes.len() + 2 > osc_adapter_core::pipe::REQUEST_BUFFER_LEN {
             let partial = h.store.read(start..end);
             assert!(
                 h.bus
@@ -372,7 +373,7 @@ impl Sim {
         end += bytes.len();
         let taken = rig.server.on_pipe(start..end, &mut h.bus, &mut rig.out);
         rig.pending = start + taken..end;
-        // Wire-silent commands (HostBaud, SetResponseDeadline) terminal
+        // Wire-silent commands (BusBaud, SetResponseDeadline) terminal
         // inside on_pipe and schedule no wire event, so [`Self::run`] never
         // reaches a pump - drain the engine here or their records strand.
         rig.server.pump(&mut h.bus, &mut rig.out);
@@ -1368,7 +1369,7 @@ impl Sim {
         }
         loop {
             match h.bus.poll() {
-                Some(osc_host::engine::Event::Status {
+                Some(osc_bus_controller::engine::Event::Status {
                     slot,
                     id,
                     inst,
@@ -1384,13 +1385,15 @@ impl Sim {
                         payload: bytes,
                     });
                 }
-                Some(osc_host::engine::Event::Done(t)) => h.events.push(HostEvent::Done(t)),
-                Some(osc_host::engine::Event::WireDone { tick }) => {
+                Some(osc_bus_controller::engine::Event::Done(t)) => {
+                    h.events.push(HostEvent::Done(t))
+                }
+                Some(osc_bus_controller::engine::Event::WireDone { tick }) => {
                     h.events.push(HostEvent::WireDone { tick })
                 }
                 // Tinyboot replies reach a client through the link server
                 // above; the harness events carry osc only.
-                Some(osc_host::engine::Event::TbFrame { .. }) => {}
+                Some(osc_bus_controller::engine::Event::TbFrame { .. }) => {}
                 None => return,
             }
         }

@@ -5,7 +5,7 @@
 
 osc-integration tests the [OpenServoCore](https://github.com/OpenServoCore) servo firmware as a whole on a desktop computer, with a discrete-event simulator of the servo and its bus.
 
-It is for people who change the firmware, its drivers or the USB adapter. Unit tests check each part alone. A test on the hardware is slow and needs a bench. This crate runs the real bus driver of [osc-servo-drivers](https://github.com/OpenServoCore/osc-servo-drivers), the real kernel of [osc-servo-core](https://github.com/OpenServoCore/osc-servo-core) and the bus engine of the adapter from [osc-host-ch32](https://github.com/OpenServoCore/osc-host-ch32) together, against simulated hardware and simulated motors.
+It is for people who change the firmware, its drivers or the USB adapter. Unit tests check each part alone. A test on the hardware is slow and needs a bench. This crate runs the real bus driver of [osc-servo-drivers](https://github.com/OpenServoCore/osc-servo-drivers), the real kernel of [osc-servo-core](https://github.com/OpenServoCore/osc-servo-core) and the bus engine of [osc-bus-controller](https://github.com/OpenServoCore/osc-bus-controller) and the link server of [osc-adapter-core](https://github.com/OpenServoCore/osc-adapter-core) together, against simulated hardware and simulated motors.
 
 ## Highlights
 
