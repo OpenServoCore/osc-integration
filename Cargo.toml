@@ -27,7 +27,7 @@ bench = ["osc-host/bench"]
 loop-margin = ["osc-servo-core/loop-margin"]
 
 [build-dependencies]
-osc-board-file           = { git = "https://github.com/OpenServoCore/osc-board-file", branch = "main" }
+osc-board-spec           = { git = "https://github.com/OpenServoCore/osc-board-spec", branch = "main" }
 
 [dev-dependencies]
 env_logger   = "0.11"

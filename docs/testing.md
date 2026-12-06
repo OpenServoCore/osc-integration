@@ -6,7 +6,7 @@ tree good.
 
 | gear | proves | where | gate |
 |------|--------|-------|------|
-| **1 - unit** | the pieces are individually correct: codec, CRC vectors, control-table rules, driver internals | in-crate `#[cfg(test)]` across `osc-servo-core`, `osc-servo-drivers`, `osc-board-file`, `osc-servo-ch32` and `osc-bench` | CI of each repository |
+| **1 - unit** | the pieces are individually correct: codec, CRC vectors, control-table rules, driver internals | in-crate `#[cfg(test)]` across `osc-servo-core`, `osc-servo-drivers`, `osc-board-spec`, `osc-servo-ch32` and `osc-bench` | CI of each repository |
 | **2 - DES** | the pieces compose correctly under adversarial sequencing, at every baud, deterministically | `osc-integration` (discrete-event sim) | CI |
 | **3 - bench** | the real silicon meets timing and survives zero-gap load under real ISR/DMA/drift | `osc-bench tests/hardware` (hardware-in-the-loop) | on-rig |
 
@@ -39,7 +39,7 @@ deterministic and need no hardware:
 ```sh
 cargo test                                            # osc-integration: gear 2, and its own gear 1
 cargo test --features loop-margin --test loop_margin  # osc-integration: gear 2, the loop margins
-cargo test                                            # osc-servo-core, osc-servo-drivers, osc-board-file: gear 1
+cargo test                                            # osc-servo-core, osc-servo-drivers, osc-board-spec: gear 1
 cargo test --features ch32v006x8x6 --lib              # osc-servo-ch32: gear 1 (chip crate)
 cargo test --lib                                      # osc-bench: gear 1 (bench units)
 ```
