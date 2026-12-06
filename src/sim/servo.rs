@@ -31,8 +31,8 @@ use super::store::RamStore;
 use crate::plant::TIMING;
 
 // Every board config's values, written by build.rs from the files the board
-// images are built from and held to the image's value rules: osc-dev-v006's
-// `DEV_V006_SENSE`, `_SENSE_EXT`, `_PROTECTION`, `_BEMF_MIN_TICKS`,
+// images are built from (osc-board-config) and held to the image's value
+// rules: osc-dev-v006 Rev 2A's `DEV_V006_SENSE`, `_SENSE_EXT`, `_PROTECTION`, `_BEMF_MIN_TICKS`,
 // `_RAIL_FLOOR_MV`, `_I_SETTLE_GAIN`, `_NTC_SITE`, `_CHARACTERIZATION`,
 // `_BOARD` and `_DEFAULTS` (the one host mirror, which the fake adapter
 // and the class-default tests read from here), and
@@ -43,7 +43,7 @@ include!(concat!(env!("OUT_DIR"), "/board_files.rs"));
 /// A servo board config as the sim seeds it.
 #[derive(Copy, Clone)]
 pub struct BoardFile {
-    /// The board's directory under `boards`.
+    /// `<board>/<revision>`.
     pub name: &'static str,
     pub sense: CalibSense,
     pub defaults: ConfigDefaults,

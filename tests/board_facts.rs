@@ -17,11 +17,10 @@ const ID: u8 = 1;
 const SETTLE_WORDS: usize = 24;
 
 fn board_file() -> String {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/boards/osc-dev-v006/board.toml"
-    );
-    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {path}: {e}"))
+    osc_board_config::find("osc-dev-v006", "2A")
+        .expect("the sim's board")
+        .text
+        .to_owned()
 }
 
 fn at<'a, 'i>(t: &'a DeTable<'i>, key: &str) -> &'a DeValue<'i> {
@@ -30,13 +29,13 @@ fn at<'a, 'i>(t: &'a DeTable<'i>, key: &str) -> &'a DeValue<'i> {
     while let Some(k) = keys.next() {
         let v = table
             .get(k)
-            .unwrap_or_else(|| panic!("board.toml states no {key}"))
+            .unwrap_or_else(|| panic!("2A.toml states no {key}"))
             .get_ref();
         if keys.peek().is_none() {
             return v;
         }
         let DeValue::Table(next) = v else {
-            panic!("board.toml: {key} is not a table path");
+            panic!("2A.toml: {key} is not a table path");
         };
         table = next;
     }
@@ -45,10 +44,10 @@ fn at<'a, 'i>(t: &'a DeTable<'i>, key: &str) -> &'a DeValue<'i> {
 
 fn word(v: &DeValue<'_>, key: &str) -> u16 {
     let DeValue::Integer(i) = v else {
-        panic!("board.toml: {key} is no integer");
+        panic!("2A.toml: {key} is no integer");
     };
     let n = i64::from_str_radix(&i.as_str().replace('_', ""), i.radix())
-        .unwrap_or_else(|e| panic!("board.toml: {key}: {e}"));
+        .unwrap_or_else(|e| panic!("2A.toml: {key}: {e}"));
     n as u16
 }
 
@@ -59,14 +58,14 @@ fn expected(t: &DeTable<'_>, field: &str) -> Vec<u8> {
         "ntc_site" => match at(t, "calibration.ntc.site") {
             DeValue::String(s) if s == "Air" => vec![1],
             DeValue::String(s) if s == "Can" => vec![2],
-            other => panic!("board.toml: calibration.ntc.site {other:?}"),
+            other => panic!("2A.toml: calibration.ntc.site {other:?}"),
         },
         "bridge_min_ticks" => u16le("calibration.bridge_min_ticks"),
         "i_settle_start_ticks" => u16le("calibration.i_settle_gain.start_ticks"),
         "i_settle_q15" => {
             let key = "calibration.i_settle_gain.q15";
             let DeValue::Array(words) = at(t, key) else {
-                panic!("board.toml: {key} is no array");
+                panic!("2A.toml: {key} is no array");
             };
             assert!(words.len() <= SETTLE_WORDS, "settle table over CALIB's");
             let mut b: Vec<u8> = words

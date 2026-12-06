@@ -1,47 +1,54 @@
 use std::fmt::Write as _;
-use std::path::Path;
 
-/// The sim's boards are copies of the files their images are built from:
-/// every `boards/<board>/board.toml`, mirrored with the prefix its
-/// directory names without `osc-` (`osc-dev-v006` -> `DEV_V006`), and listed
-/// in `BOARD_FILES`.
+/// The sim's boards are the files the images are built from: every board
+/// config of osc-board-config, mirrored and listed in `BOARD_FILES`. The
+/// simulated servo is the Rev 2A dev board, mirrored as `DEV_V006`; every
+/// other file as `<BOARD>_<REV>` (`osc-sg90-v006` 1A -> `SG90_V006_1A`).
 fn main() {
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let out_dir = std::env::var("OUT_DIR").unwrap();
-
-    let boards = Path::new(&manifest_dir).join("boards");
-    let mut names: Vec<String> = std::fs::read_dir(&boards)
-        .expect("read boards")
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().join("board.toml").is_file())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
 
     let mut out = String::new();
     let mut list = String::from(
-        "/// Every servo board config under `boards`, as its mirror seeds it.\n\
+        "/// Every servo board config, as its mirror seeds it.\n\
          pub const BOARD_FILES: &[BoardFile] = &[\n",
     );
-    for name in &names {
-        println!("cargo:rerun-if-changed=boards/{name}/board.toml");
-        let prefix = name
+    for f in osc_board_config::BOARD_FILES {
+        let board = f
+            .board
             .strip_prefix("osc-")
-            .unwrap_or(name)
+            .unwrap_or(f.board)
             .to_uppercase()
             .replace('-', "_");
-        let file = boards.join(name).join("board.toml");
-        let mirror = osc_board_spec::emit_sim_mirror(&file, &prefix).unwrap_or_else(|e| {
-            eprintln!("{name}/{e}");
+        let sim = (f.board, f.revision) == ("osc-dev-v006", "2A");
+        let prefix = if sim {
+            board
+        } else {
+            format!("{board}_{}", f.revision)
+        };
+        let mirror = osc_board_spec::sim_mirror(f.text, f.file, &prefix).unwrap_or_else(|e| {
+            eprintln!("{}/{e}", f.board);
             std::process::exit(1)
         });
-        out.push_str(&mirror);
+        let name = format!("{}/{}", f.board, f.revision);
+        // The sim's board at the top; every other file in a module of its
+        // own, read through `BOARD_FILES` only.
+        let path = if sim {
+            out.push_str(&mirror);
+            String::new()
+        } else {
+            let module = prefix.to_lowercase();
+            let _ = writeln!(
+                out,
+                "/// {name}.\n#[allow(dead_code)]\npub mod {module} {{\n{mirror}\n}}"
+            );
+            format!("{module}::")
+        };
         out.push('\n');
         let _ = writeln!(
             list,
-            "    BoardFile {{ name: {name:?}, sense: {prefix}_SENSE, defaults: {prefix}_DEFAULTS, \
-             protection: {prefix}_PROTECTION, i_settle_gain: {prefix}_I_SETTLE_GAIN, \
-             board: {prefix}_BOARD }},"
+            "    BoardFile {{ name: {name:?}, sense: {path}{prefix}_SENSE, \
+             defaults: {path}{prefix}_DEFAULTS, protection: {path}{prefix}_PROTECTION, \
+             i_settle_gain: {path}{prefix}_I_SETTLE_GAIN, board: {path}{prefix}_BOARD }},"
         );
     }
     list.push_str("];\n");

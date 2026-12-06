@@ -29,8 +29,10 @@ loop-margin = ["osc-servo-core/loop-margin"]
 
 [build-dependencies]
 osc-board-spec           = { git = "https://github.com/OpenServoCore/osc-board-spec", branch = "main" }
+osc-board-config         = { git = "https://github.com/OpenServoCore/osc-servo-firmware", branch = "main" }
 
 [dev-dependencies]
+osc-board-config = { git = "https://github.com/OpenServoCore/osc-servo-firmware", branch = "main" }
 env_logger   = "0.11"
 rstest       = "0.23"
 rstest_reuse = "0.7"
