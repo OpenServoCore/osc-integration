@@ -10,8 +10,8 @@
 use osc_adapter_link::request::{Command, Outcome};
 use osc_bus_controller::engine::CHAIN_READY_LAG_US;
 use osc_integration::sim::{
-    HandlerCost, HostEvent, KernelEvents, KernelLane, KernelLevel, KernelStats, Motion, Sim,
-    Source, TelCosts, WireFrame, frame_crc_ok, instruction, status,
+    BusEvent, HandlerCost, KernelEvents, KernelLane, KernelLevel, KernelStats, Motion, Sim, Source,
+    TelCosts, WireFrame, frame_crc_ok, instruction, status,
 };
 use osc_protocol::build;
 use osc_protocol::wire::{Id, Inst, Opcode, ResultCode};
@@ -293,11 +293,12 @@ fn open_slow_stages_leave_a_tenth_of_the_period_at_budget() {
     }
 }
 
-/// The attached host's exchanges at 3M, the kernel above the bus at
-/// budget: a polled 32 B READ, and the hot loop's GREAD behind a
+/// The attached bus controller's exchanges at 3M, the kernel above the bus
+/// at budget: a polled 32 B READ, and the hot loop's GREAD behind a
 /// GWRITE(HOLD) and a COMMIT the servo is still working through. Each reply
-/// lands inside the host's await window at the default RESPONSE_DEADLINE,
-/// moving included; the GREAD's through the chain's readiness allowance.
+/// lands inside the bus controller's await window at the default
+/// RESPONSE_DEADLINE, moving included; the GREAD's through the chain's
+/// readiness allowance.
 #[rstest]
 fn reply_bound_covers_turnaround_under_kernel_preemption(
     #[values(Motion::Quiet, Motion::Hold, Motion::Moving)] motion: Motion,
@@ -305,7 +306,7 @@ fn reply_bound_covers_turnaround_under_kernel_preemption(
 ) {
     const CYCLES: u64 = 100;
     let mut sim = Sim::new(BaudRate::B3000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     let s = sim.add_servo(ID);
     let frame = if hot_loop {
         Frame::Write
@@ -347,10 +348,10 @@ fn reply_bound_covers_turnaround_under_kernel_preemption(
     }
 }
 
-/// Submit one exchange to the attached host and step the wire 1 us at a
-/// time until it terminates; its outcome.
+/// Submit one exchange to the attached bus controller and step the wire 1 us
+/// at a time until it terminates; its outcome.
 fn exchange(sim: &mut Sim, id: Id, op: Opcode, flags: u8, payload: &[u8]) -> Outcome {
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id,
         inst: Inst::instruction(op, flags),
         payload,
@@ -359,8 +360,8 @@ fn exchange(sim: &mut Sim, id: Id, op: Opcode, flags: u8, payload: &[u8]) -> Out
     let from = sim.now_us();
     for t in from + 1..from + 10_000 {
         sim.run_until(t);
-        for ev in sim.host_events() {
-            if let HostEvent::Done(t) = ev {
+        for ev in sim.bus_events() {
+            if let BusEvent::Done(t) = ev {
                 return t.outcome;
             }
         }
@@ -382,10 +383,10 @@ fn chain_backlog(frame: Frame) -> (u64, u64) {
 /// moving budget, the slot behind the worst backlog of `frame`s: slot 1
 /// dispatches at the covered checkpoint, serves its verdict behind the hot
 /// loop's frames stretched by the kernel, then reclaims one
-/// RESPONSE_DEADLINE after it is ready. The attached host is still waiting
-/// when its status arrives, flagged: its chain allowance covers the
+/// RESPONSE_DEADLINE after it is ready. The attached bus controller is still
+/// waiting when its status arrives, flagged: its chain allowance covers the
 /// backlog's longest wall time under the kernel.
-fn host_waits_for_a_reclaim_behind(frame: Frame) {
+fn bus_controller_waits_for_a_reclaim_behind(frame: Frame) {
     let (ahead, own) = chain_backlog(frame);
     let lane = KernelLane::at_budget(KernelLevel::AboveBus, Motion::Moving);
     let lag = lane.wall(ahead + own);
@@ -397,14 +398,14 @@ fn host_waits_for_a_reclaim_behind(frame: Frame) {
         CHAIN_READY_LAG_US
     );
     let mut sim = Sim::new(BaudRate::B3000000);
-    sim.attach_host();
+    sim.attach_bus_controller();
     let s = sim.add_servo(ID);
     sim.set_handler_cost(s, HandlerCost::at_budget(Frame::GreadSlot));
     sim.set_kernel_lane(s, lane, START_US + 20_000);
     sim.run_until(START_US);
     let mut p = [0u8; 16];
     let n = build::gread_uniform(&mut p, 0, 16, &[Id::new(ID + 1), Id::new(ID)]).unwrap();
-    sim.host_submit(Command::Exchange {
+    sim.bus_submit(Command::Exchange {
         id: Id::BROADCAST,
         inst: Inst::instruction(Opcode::Gread, 0),
         payload: &p[..n],
@@ -418,9 +419,9 @@ fn host_waits_for_a_reclaim_behind(frame: Frame) {
     }
     sim.preempt_before_ring_read(s, ahead.div_ceil(TICKS_PER_US));
     sim.run();
-    let ev = sim.host_events();
+    let ev = sim.bus_events();
     match ev.first() {
-        Some(HostEvent::Status { id, inst, .. }) => {
+        Some(BusEvent::Status { id, inst, .. }) => {
             assert_eq!(*id, ID);
             assert_eq!(
                 Inst::from_byte(*inst).result(),
@@ -432,15 +433,15 @@ fn host_waits_for_a_reclaim_behind(frame: Frame) {
 }
 
 #[test]
-fn host_waits_for_a_reclaim_counted_from_readiness() {
-    host_waits_for_a_reclaim_behind(Frame::Write);
+fn bus_controller_waits_for_a_reclaim_counted_from_readiness() {
+    bus_controller_waits_for_a_reclaim_behind(Frame::Write);
 }
 
 /// The same with a configuration write ahead: each frame carries the
 /// configuration count's pair (`budget::CONFIG_COUNT`).
 #[test]
 fn a_config_write_frame_fits_the_chain_and_reclaim_pins() {
-    host_waits_for_a_reclaim_behind(Frame::ConfigWrite);
+    bus_controller_waits_for_a_reclaim_behind(Frame::ConfigWrite);
 }
 
 fn write_u16(addr: u16, v: u16) -> Vec<u8> {

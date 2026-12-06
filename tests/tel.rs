@@ -522,7 +522,7 @@ fn burst_never_reads_as_a_rescue_pulse() {
     let at = sim.now_us() + 1_000;
     sim.hold_line_low_at(at, 400);
     sim.run();
-    sim.set_host_baud(BaudRate::B500000);
+    sim.set_bus_baud(BaudRate::B500000);
     sim.host_send_at(at + 2_000, &instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
     let servo = servo_frames(&frames);

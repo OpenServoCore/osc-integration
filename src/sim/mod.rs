@@ -9,9 +9,9 @@
 //! moving parts.
 
 pub mod boot;
+mod bus_controller;
 mod core;
 mod cpu;
-mod host;
 mod providers;
 mod resample;
 mod servo;
@@ -40,11 +40,11 @@ use self::providers::{Handles, RING_LEN};
 use self::resample::{CrossRx, RxOut};
 use self::servo::SimServo;
 
+pub use self::bus_controller::{BUS_MARK_LAG_US, BusEvent};
 pub use self::cpu::{
     Entries, HandlerCost, KERNEL_AT_BUDGET, KERNEL_FLOOR, KernelEvents, KernelLane, KernelLevel,
     KernelStats, Motion, TelCosts,
 };
-pub use self::host::{HOST_MARK_LAG_US, HostEvent};
 pub use self::servo::{
     BOARD_FILES, BoardFile, DEV_V006_BEMF_MIN_TICKS, DEV_V006_DEFAULTS, DEV_V006_I_SETTLE_GAIN,
     DEV_V006_PROTECTION, DEV_V006_RAIL_FLOOR_COUNTS, DEV_V006_RAIL_FLOOR_MV, DEV_V006_SENSE,
@@ -127,21 +127,21 @@ pub struct Sim {
     cross: Vec<CrossRx>,
     /// Per-servo TEL fast-tick pumps (see `tel_pump`).
     tels: Vec<TelPump>,
-    host_cross: Option<CrossRx>,
+    bus_cross: Option<CrossRx>,
     rate: BaudRate,
     /// The scheduling host queues each frame after its own prior traffic.
     host_free_at: u64,
-    /// The production engine, when attached (host-in-the-loop scenarios);
+    /// The production engine, when attached (bus controller in the loop);
     /// scripted `host_send*` and the engine can coexist but must not overlap
     /// on the wire - the claim assert catches a scenario that mixes them.
-    host: Option<host::SimHost>,
+    controller: Option<bus_controller::SimBusController>,
     /// The engine's main-loop polls wait until this tick (see
-    /// [`Self::stall_host_poll`]); its ISR entries still run.
-    host_stall_until: u64,
+    /// [`Self::stall_bus_poll`]); its ISR entries still run.
+    bus_stall_until: u64,
     /// The production link server in front of the attached engine, when
     /// attached (client-in-the-loop scenarios): pipe bytes in through
     /// [`Self::link_send`], records out through [`Self::link_recv`]. Engine
-    /// events leave as records; `host_events` stays empty in this mode.
+    /// events leave as records; `bus_events` stays empty in this mode.
     link: Option<LinkRig>,
     /// Run the main loop's reboot poll (see [`Self::set_self_reboot`]).
     self_reboot: bool,
@@ -209,7 +209,7 @@ impl Track {
 struct LinkRig {
     server: osc_adapter_core::link::LinkServer,
     out: RecordLog,
-    /// Where the bytes sent and not yet taken are in the host's frame
+    /// Where the bytes sent and not yet taken are in the bus controller's frame
     /// store: the start of a request.
     pending: std::ops::Range<usize>,
 }
@@ -236,11 +236,11 @@ impl Sim {
             cpus: Vec::new(),
             cross: Vec::new(),
             tels: Vec::new(),
-            host_cross: None,
+            bus_cross: None,
             rate,
             host_free_at: 0,
-            host: None,
-            host_stall_until: 0,
+            controller: None,
+            bus_stall_until: 0,
             link: None,
             self_reboot: false,
             first_app_reset: None,
@@ -260,10 +260,13 @@ impl Sim {
         self.wake_lag_us = Some(Box::new(lag_us));
     }
 
-    /// Publish every later host break mark `us` after its break ends
-    /// (default [`HOST_MARK_LAG_US`]; panics if no host).
-    pub fn set_host_mark_lag_us(&mut self, us: f64) {
-        self.host.as_mut().expect("host attached").mark_lag = (us * TICKS_PER_US as f64) as u64;
+    /// Publish every later bus controller break mark `us` after its break ends
+    /// (default [`BUS_MARK_LAG_US`]; panics if no bus controller).
+    pub fn set_bus_mark_lag_us(&mut self, us: f64) {
+        self.controller
+            .as_mut()
+            .expect("bus controller attached")
+            .mark_lag = (us * TICKS_PER_US as f64) as u64;
     }
 
     /// Order every later break wake against its ringed 0x00
@@ -278,21 +281,23 @@ impl Sim {
         self.stamp_order = o;
     }
 
-    /// Attach the production host engine at the sim's wire rate. Submit
-    /// through [`Self::host_submit`], drain events after [`Self::run`]
-    /// through [`Self::host_events`].
-    pub fn attach_host(&mut self) {
-        assert!(self.host.is_none(), "host already attached");
-        self.host = Some(host::SimHost::build(&self.core, self.rate));
-        self.host_cross = Some(CrossRx::new(self.rate));
+    /// Attach the production bus controller at the sim's wire rate. Submit
+    /// through [`Self::bus_submit`], drain events after [`Self::run`]
+    /// through [`Self::bus_events`].
+    pub fn attach_bus_controller(&mut self) {
+        assert!(self.controller.is_none(), "bus controller already attached");
+        self.controller = Some(bus_controller::SimBusController::build(
+            &self.core, self.rate,
+        ));
+        self.bus_cross = Some(CrossRx::new(self.rate));
     }
 
     /// Submit one command to the attached engine (panics if none).
-    pub fn host_submit(
+    pub fn bus_submit(
         &mut self,
         cmd: osc_adapter_link::request::Command<'_>,
     ) -> Result<(), osc_bus_controller::engine::SubmitError> {
-        let h = self.host.as_mut().expect("host attached");
+        let h = self.controller.as_mut().expect("bus controller attached");
         // Clear of the frame the engine still sends from, so a submit it
         // refuses as busy changes no byte on the wire.
         let at = match h.bus.held() {
@@ -304,29 +309,38 @@ impl Sim {
         };
         let req = osc_bus_controller::engine::stage(cmd, &mut h.bus, at);
         let r = h.bus.submit(req);
-        self.host_pump();
+        self.bus_pump();
         r
     }
 
     /// Hold the adapter's main loop off the engine for `us` from now (a
     /// host that stops draining USB closes the pump gate): the ring keeps
     /// filling, nothing walks it.
-    pub fn stall_host_poll(&mut self, us: u64) {
+    pub fn stall_bus_poll(&mut self, us: u64) {
         let until = self.core.borrow().now() + us * TICKS_PER_US;
-        self.host_stall_until = until;
+        self.bus_stall_until = until;
         self.core.borrow_mut().schedule(Event::Idle, until);
     }
 
     /// Drain everything the engine yielded since the last call.
-    pub fn host_events(&mut self) -> Vec<HostEvent> {
-        std::mem::take(&mut self.host.as_mut().expect("host attached").events)
+    pub fn bus_events(&mut self) -> Vec<BusEvent> {
+        std::mem::take(
+            &mut self
+                .controller
+                .as_mut()
+                .expect("bus controller attached")
+                .events,
+        )
     }
 
     /// Put the production link server in front of the attached engine
-    /// (panics if no host). From here the pipe surface replaces
-    /// `host_submit`/`host_events`.
+    /// (panics if no bus controller). From here the pipe surface replaces
+    /// `bus_submit`/`bus_events`.
     pub fn attach_link(&mut self) {
-        assert!(self.host.is_some(), "attach_link needs an attached host");
+        assert!(
+            self.controller.is_some(),
+            "attach_link needs an attached bus controller"
+        );
         assert!(self.link.is_none(), "link already attached");
         self.link = Some(LinkRig {
             // Stands in for a LinkE: queued adapter requests go unserved.
@@ -348,7 +362,7 @@ impl Sim {
     /// caller advances the wire with [`Self::run`]; records accumulate for
     /// [`Self::link_recv`].
     pub fn link_send(&mut self, bytes: &[u8]) {
-        let h = self.host.as_mut().expect("host attached");
+        let h = self.controller.as_mut().expect("bus controller attached");
         let rig = self.link.as_mut().expect("link attached");
         // The adapter's pipe: the bytes go behind the start of a request
         // still held, else to the base, clear of the frame on the wire.
@@ -406,7 +420,7 @@ impl Sim {
     /// server resets its session, as the chip's main loop does (panics if
     /// no link).
     pub fn link_reopen(&mut self) {
-        let h = self.host.as_mut().expect("host attached");
+        let h = self.controller.as_mut().expect("bus controller attached");
         let rig = self.link.as_mut().expect("link attached");
         rig.out.0.clear();
         rig.pending = rig.pending.end..rig.pending.end;
@@ -932,7 +946,7 @@ impl Sim {
             .schedule(Event::LineSample { pump: false }, at);
     }
 
-    pub fn set_host_baud(&mut self, rate: BaudRate) {
+    pub fn set_bus_baud(&mut self, rate: BaudRate) {
         self.rate = rate;
     }
 
@@ -1076,28 +1090,28 @@ impl Sim {
                 }
             }
             Event::PulseWake => self.deliver_pulse_wake(),
-            Event::HostCompare { generation } => {
-                if let Some(h) = self.host.as_mut()
+            Event::BusCompare { generation } => {
+                if let Some(h) = self.controller.as_mut()
                     && h.deadline.generation() == generation
                 {
                     h.bus.on_deadline();
                 }
             }
-            Event::HostTxDone => {
-                if let Some(h) = self.host.as_mut() {
+            Event::BusTxDone => {
+                if let Some(h) = self.controller.as_mut() {
                     h.store.check_in_flight();
                     h.bus.on_tx_complete();
                 }
             }
-            Event::HostMark => {
-                if let Some(h) = &self.host {
+            Event::BusMark => {
+                if let Some(h) = &self.controller {
                     h.marks.publish(&h.ring);
                 }
             }
         }
         // The adapter's main loop is a tight poll: drain the engine after
         // every event so its clocks and framer track the wire promptly.
-        self.host_pump();
+        self.bus_pump();
         self.tel_pump();
         self.job_pump();
         self.reboot_pump();
@@ -1358,11 +1372,13 @@ impl Sim {
     /// Poll the attached engine to exhaustion. Link mode routes through the
     /// production server (events leave as records); otherwise events copy
     /// out of the ring for the harness.
-    fn host_pump(&mut self) {
-        if self.core.borrow().now() < self.host_stall_until {
+    fn bus_pump(&mut self) {
+        if self.core.borrow().now() < self.bus_stall_until {
             return;
         }
-        let Some(h) = self.host.as_mut() else { return };
+        let Some(h) = self.controller.as_mut() else {
+            return;
+        };
         if let Some(rig) = self.link.as_mut() {
             rig.server.pump(&mut h.bus, &mut rig.out);
             return;
@@ -1378,7 +1394,7 @@ impl Sim {
                     let (a, b) = payload.segments();
                     let mut bytes = a.to_vec();
                     bytes.extend_from_slice(b);
-                    h.events.push(HostEvent::Status {
+                    h.events.push(BusEvent::Status {
                         slot,
                         id: id.as_byte(),
                         inst: inst.as_byte(),
@@ -1386,10 +1402,10 @@ impl Sim {
                     });
                 }
                 Some(osc_bus_controller::engine::Event::Done(t)) => {
-                    h.events.push(HostEvent::Done(t))
+                    h.events.push(BusEvent::Done(t))
                 }
                 Some(osc_bus_controller::engine::Event::WireDone { tick }) => {
-                    h.events.push(HostEvent::WireDone { tick })
+                    h.events.push(BusEvent::WireDone { tick })
                 }
                 // Tinyboot replies reach a client through the link server
                 // above; the harness events carry osc only.
@@ -1522,19 +1538,20 @@ impl Sim {
             }
             self.deliver_break_to(j, baud, break_start);
         }
-        // The host hears every foreign break (its ring contract excludes
-        // only its own TX); no wake exists to qualify - just the ring image.
+        // The bus controller hears every foreign break (its ring contract
+        // excludes only its own TX); no wake exists to qualify - just the ring
+        // image.
         if talker != Talker::Host {
-            let rx = self.host.as_ref().map(|h| h.baud.current());
+            let rx = self.controller.as_ref().map(|h| h.baud.current());
             if let Some(rx) = rx {
                 if rx == baud {
-                    self.host_hears_break();
+                    self.bus_hears_break();
                 } else {
                     let mut out = Vec::new();
-                    let hc = self.host_cross.as_mut().expect("host attached");
+                    let hc = self.bus_cross.as_mut().expect("bus controller attached");
                     hc.retune(rx);
                     hc.on_break(break_start, break_ticks(baud), &mut out);
-                    self.cross_deliver_host(out);
+                    self.cross_deliver_bus(out);
                 }
             }
         }
@@ -1560,16 +1577,20 @@ impl Sim {
         let now = self.core.borrow().now();
         self.core.borrow_mut().append_byte(byte, now);
         if talker != Talker::Host {
-            let rx = self.host.as_ref().map(|h| h.baud.current());
+            let rx = self.controller.as_ref().map(|h| h.baud.current());
             if let Some(rx) = rx {
                 if rx == baud {
-                    self.host.as_ref().expect("host attached").ring.push(byte);
+                    self.controller
+                        .as_ref()
+                        .expect("bus controller attached")
+                        .ring
+                        .push(byte);
                 } else {
                     let mut out = Vec::new();
-                    let hc = self.host_cross.as_mut().expect("host attached");
+                    let hc = self.bus_cross.as_mut().expect("bus controller attached");
                     hc.retune(rx);
                     hc.on_byte(now, byte, baud, &mut out);
-                    self.cross_deliver_host(out);
+                    self.cross_deliver_bus(out);
                 }
             }
         }
@@ -1653,28 +1674,29 @@ impl Sim {
         c.schedule(Event::WakeRefire { servo: j }, at);
     }
 
-    fn cross_deliver_host(&mut self, out: Vec<RxOut>) {
+    fn cross_deliver_bus(&mut self, out: Vec<RxOut>) {
         for o in out {
             match o {
                 RxOut::Byte(b) => {
-                    if let Some(h) = &self.host {
+                    if let Some(h) = &self.controller {
                         h.ring.push(b);
                     }
                 }
-                RxOut::Break => self.host_hears_break(),
+                RxOut::Break => self.bus_hears_break(),
             }
         }
     }
 
-    /// A qualified break at the host: its 0x00 rings now, its mark one
-    /// detector service later (a break inside a pending service coalesces).
-    fn host_hears_break(&mut self) {
-        let Some(h) = &self.host else { return };
+    /// A qualified break at the bus controller: its 0x00 rings now, its mark
+    /// one detector service later (a break inside a pending service
+    /// coalesces).
+    fn bus_hears_break(&mut self) {
+        let Some(h) = &self.controller else { return };
         h.ring.push(0x00);
         if h.marks.latch() {
             let mut c = self.core.borrow_mut();
             let at = c.now() + h.mark_lag;
-            c.schedule(Event::HostMark, at);
+            c.schedule(Event::BusMark, at);
         }
     }
 
@@ -1688,10 +1710,10 @@ impl Sim {
                 self.cross_deliver(j, out);
             }
         }
-        if self.host_cross.is_some() {
+        if self.bus_cross.is_some() {
             let mut out = Vec::new();
-            self.host_cross.as_mut().expect("checked").flush(&mut out);
-            self.cross_deliver_host(out);
+            self.bus_cross.as_mut().expect("checked").flush(&mut out);
+            self.cross_deliver_bus(out);
         }
     }
 
@@ -1707,7 +1729,7 @@ impl Sim {
         for j in 0..self.servos.len() {
             self.ring_byte(j, byte);
         }
-        if let Some(h) = &self.host {
+        if let Some(h) = &self.controller {
             h.ring.push(byte);
         }
     }
@@ -1721,13 +1743,13 @@ impl Sim {
             self.deliver_break_to(j, baud, start);
         }
         let heard = self
-            .host
+            .controller
             .as_ref()
             .map(|h| h.baud.current().as_hz() >= baud.as_hz());
         match heard {
-            Some(true) => self.host_hears_break(),
+            Some(true) => self.bus_hears_break(),
             Some(false) => {
-                if let Some(h) = &self.host {
+                if let Some(h) = &self.controller {
                     h.ring.push(0xA5); // injected junk, value arbitrary
                 }
             }
@@ -1742,7 +1764,7 @@ impl Sim {
             let rx = self.handles[j].baud.current();
             self.wake_on_break(j, break_wake_lead(rx));
         }
-        self.host_hears_break();
+        self.bus_hears_break();
     }
 
     /// The samplers are thread-level - no vector, no CPU pend - mirroring the

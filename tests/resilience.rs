@@ -396,9 +396,9 @@ fn foreign_baud_garbage_recovers_within_the_data_bound() {
     let mut sim = Sim::new(BaudRate::B2000000);
     sim.add_servo(ID5);
 
-    sim.set_host_baud(BaudRate::B1000000);
+    sim.set_bus_baud(BaudRate::B1000000);
     sim.host_send(&instruction(ID5, Opcode::Ping, 0, &[]));
-    sim.set_host_baud(BaudRate::B2000000);
+    sim.set_bus_baud(BaudRate::B2000000);
     sim.host_send_at(100, &instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
 
@@ -460,7 +460,7 @@ fn rescue_pulse_drops_to_500k() {
     // in the ring (byte count at a wrong-rate receiver is arbitrary), so protocol sec 3.3
     // allows one frame for the parity self-heal: the first valid ping may be
     // spent on drop + rearm, the second must answer.
-    sim.set_host_baud(BaudRate::B500000);
+    sim.set_bus_baud(BaudRate::B500000);
     let mut reply = None;
     for attempt in 0..2u64 {
         sim.host_send_at(
@@ -546,7 +546,7 @@ fn wrong_baud_marination_never_deafens() {
     let _s = sim.add_servo(ID5);
 
     // Phase 1: 3M traffic at the 1M servo - sub-10-bit lows, invisible.
-    sim.set_host_baud(BaudRate::B3000000);
+    sim.set_bus_baud(BaudRate::B3000000);
     for _ in 0..25 {
         sim.host_send(&write_gv(ID5, 0x0A0A0A0A));
     }
@@ -554,14 +554,14 @@ fn wrong_baud_marination_never_deafens() {
 
     // Phase 2: 0.5M traffic - every foreign break a genuine >=10-bit low:
     // the servo wakes into garbled junk, anchors it, and data kills it.
-    sim.set_host_baud(BaudRate::B500000);
+    sim.set_bus_baud(BaudRate::B500000);
     for _ in 0..25 {
         sim.host_send(&write_gv(ID5, 0x0A0A0A0A));
     }
     sim.run();
 
     // Quiet, then a ping at the configured rate must answer.
-    sim.set_host_baud(BaudRate::B1000000);
+    sim.set_bus_baud(BaudRate::B1000000);
     let settle = sim.now_us() + 1_000;
     sim.host_send_at(settle, &instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
@@ -578,12 +578,12 @@ fn rescue_reaches_a_marinated_servo() {
     let mut sim = Sim::new(BaudRate::B1000000);
     let _s = sim.add_servo(ID5);
 
-    sim.set_host_baud(BaudRate::B3000000);
+    sim.set_bus_baud(BaudRate::B3000000);
     for _ in 0..25 {
         sim.host_send(&write_gv(ID5, 0x0A0A0A0A));
     }
     sim.run();
-    sim.set_host_baud(BaudRate::B500000);
+    sim.set_bus_baud(BaudRate::B500000);
     for _ in 0..25 {
         sim.host_send(&write_gv(ID5, 0x0A0A0A0A));
     }
@@ -593,7 +593,7 @@ fn rescue_reaches_a_marinated_servo() {
     sim.hold_line_low_at(at, 400);
     sim.run();
 
-    sim.set_host_baud(BaudRate::B500000);
+    sim.set_bus_baud(BaudRate::B500000);
     sim.host_send_at(at + 2_000, &instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
     let (inst, _) = status(sole_reply(&frames));

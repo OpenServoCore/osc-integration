@@ -724,7 +724,7 @@ fn baud_change_acks_then_switches() {
 
     // Host follows the servo to 3M; a ping at the new baud is answered, proving
     // the switch took effect after the ack drained.
-    sim.set_host_baud(BaudRate::B3000000);
+    sim.set_bus_baud(BaudRate::B3000000);
     sim.host_send_at(1200, &instruction(ID5, Opcode::Ping, 0, &[]));
     let frames = sim.run();
     let (inst, _) = status(sole_reply(&frames));

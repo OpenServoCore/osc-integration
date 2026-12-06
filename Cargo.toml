@@ -56,8 +56,8 @@ name = "timing"
 path = "tests/timing.rs"
 
 [[test]]
-name = "host_loop"
-path = "tests/host_loop.rs"
+name = "bus_controller_loop"
+path = "tests/bus_controller_loop.rs"
 
 [[test]]
 name = "burst"
