@@ -18,10 +18,10 @@ use std::rc::Rc;
 use std::vec::Vec;
 
 use dma_buffers::ring::Ring;
+use osc_adapter_core::pipe::REQUEST_BUFFER_LEN;
 use osc_bus_controller::engine::{BusController, Terminal};
 use osc_bus_controller::traits::{
-    AfterSend, Deadline, FrameStore, Providers, REQUEST_BUFFER_LEN, RateRefused, RxRing, TxWire,
-    UsartBaud,
+    AfterSend, Deadline, FrameStore, Providers, RateRefused, RxRing, TxWire, UsartBaud,
 };
 use osc_servo_abi::baud::BaudRate;
 
@@ -153,6 +153,8 @@ impl StoreState {
 pub struct BusStore(pub Rc<StoreState>);
 
 impl FrameStore for BusStore {
+    const LEN: usize = REQUEST_BUFFER_LEN;
+
     fn bytes(&mut self, range: Range<usize>) -> &mut [u8] {
         self.0.slice(range)
     }
