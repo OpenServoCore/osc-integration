@@ -1450,7 +1450,7 @@ impl Sim {
                 }
                 // Tinyboot replies reach a client through the protocol server
                 // above; the harness events carry osc only.
-                Some(osc_bus_controller::engine::Event::TbFrame { .. }) => {}
+                Some(_) => {}
                 None => return,
             }
         }
