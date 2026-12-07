@@ -216,6 +216,23 @@ struct AdapterRig {
     pending: std::ops::Range<usize>,
 }
 
+impl AdapterRig {
+    /// Offers the pipe bytes at `bytes` of the frame store to the server,
+    /// through its instrument entry when the sim serves the instrument
+    /// requests, and returns how many it took.
+    fn offer(
+        &mut self,
+        bytes: std::ops::Range<usize>,
+        bus: &mut osc_bus_controller::engine::BusController<bus_controller::SimBusProviders>,
+    ) -> usize {
+        #[cfg(feature = "instrument")]
+        let taken = self.server.on_pipe_instrumented(bytes, bus, &mut self.out);
+        #[cfg(not(feature = "instrument"))]
+        let taken = self.server.on_pipe(bytes, bus, &mut self.out);
+        taken
+    }
+}
+
 /// Records append verbatim (length-prefixed already): the sink IS the pipe's
 /// outbound byte stream. It has room while the bytes the client has not read
 /// leave a whole response free of `room` (see [`Sim::set_adapter_room`]).
@@ -405,7 +422,7 @@ impl Sim {
         }
         h.store.write(end, bytes);
         end += bytes.len();
-        let taken = rig.server.on_pipe(start..end, &mut h.bus, &mut rig.out);
+        let taken = rig.offer(start..end, &mut h.bus);
         rig.pending = start + taken..end;
         // Wire-silent commands (BusBaud, SetResponseDeadline) terminal
         // inside on_pipe and schedule no wire event, so [`Self::run`] never
@@ -455,9 +472,7 @@ impl Sim {
         let rig = self.adapter.as_mut().expect("adapter attached");
         let got = std::mem::take(&mut rig.out.0);
         let pending = rig.pending.clone();
-        let taken = rig
-            .server
-            .on_pipe(pending.clone(), &mut h.bus, &mut rig.out);
+        let taken = rig.offer(pending.clone(), &mut h.bus);
         rig.pending = pending.start + taken..pending.end;
         rig.server.pump(&mut h.bus, &mut rig.out);
         got
