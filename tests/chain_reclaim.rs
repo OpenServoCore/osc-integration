@@ -5,7 +5,7 @@
 //! kernel body.
 
 use osc_bus_controller::command::Command;
-use osc_bus_controller::engine::CHAIN_READY_LAG_US;
+use osc_bus_controller::engine::{CHAIN_READY_LAG_US, DEFAULT_FLASH_STALL_US};
 use osc_integration::sim::{
     BusEvent, HandlerCost, KernelLane, KernelLevel, Motion, Sim, Source, status,
 };
@@ -58,6 +58,7 @@ fn reclaim_cascade_counts_each_wait_from_the_reclaim_due() {
     sim.run_until(START_US);
     sim.bus_submit(Command::SetResponseDeadline {
         us: OFF_GRID_DEADLINE_US,
+        flash_stall_us: DEFAULT_FLASH_STALL_US,
     })
     .unwrap();
     sim.run_until(START_US + 10);
