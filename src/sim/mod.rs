@@ -311,17 +311,9 @@ impl Sim {
         cmd: osc_bus_controller::command::Command<'_>,
     ) -> Result<(), osc_bus_controller::engine::SubmitError> {
         let h = self.controller.as_mut().expect("bus controller attached");
-        // Clear of the frame the engine still sends from, so a submit it
-        // refuses as busy changes no byte on the wire.
-        let at = match h.bus.held() {
-            Some(f) if f.at < osc_bus_controller::traits::REQUEST_BUFFER_LEN / 2 => {
-                osc_bus_controller::traits::REQUEST_BUFFER_LEN / 2
-                    + osc_bus_controller::engine::TB_HEAD
-            }
-            _ => osc_bus_controller::engine::TB_HEAD,
-        };
-        let req = osc_bus_controller::engine::stage(cmd, &mut h.bus, at);
-        let r = h.bus.submit(req);
+        let r =
+            osc_bus_controller::engine::stage(cmd, &mut h.bus, osc_bus_controller::engine::TB_HEAD)
+                .and_then(|req| h.bus.submit(req));
         self.bus_pump();
         r
     }
