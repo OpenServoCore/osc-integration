@@ -3,7 +3,7 @@
 //! columns closed end-to-end with no scripted host bytes. Assertions read
 //! decoded events and table state (spec style), not raw hex.
 
-use osc_adapter_link::request::{Command, Outcome};
+use osc_bus_controller::command::{Command, Outcome};
 use osc_integration::sim::{BUS_MARK_LAG_US, BusEvent, Sim, Source, assert_valid};
 use osc_protocol::build;
 use osc_protocol::wire::{Id, Inst, Opcode, ResultCode, UID_LEN};

@@ -40,6 +40,8 @@ use self::providers::{Handles, RING_LEN};
 use self::resample::{CrossRx, RxOut};
 use self::servo::SimServo;
 
+#[cfg(feature = "instrument")]
+pub use self::bus_controller::bench::BusEdges;
 pub use self::bus_controller::{BUS_MARK_LAG_US, BusEvent};
 pub use self::cpu::{
     Entries, HandlerCost, KERNEL_AT_BUDGET, KERNEL_FLOOR, KernelEvents, KernelLane, KernelLevel,
@@ -138,11 +140,11 @@ pub struct Sim {
     /// The engine's main-loop polls wait until this tick (see
     /// [`Self::stall_bus_poll`]); its ISR entries still run.
     bus_stall_until: u64,
-    /// The production link server in front of the attached engine, when
+    /// The production protocol server in front of the attached engine, when
     /// attached (client-in-the-loop scenarios): pipe bytes in through
-    /// [`Self::link_send`], records out through [`Self::link_recv`]. Engine
-    /// events leave as records; `bus_events` stays empty in this mode.
-    link: Option<LinkRig>,
+    /// [`Self::adapter_send`], records out through [`Self::adapter_recv`].
+    /// Engine events leave as records; `bus_events` stays empty in this mode.
+    adapter: Option<AdapterRig>,
     /// Run the main loop's reboot poll (see [`Self::set_self_reboot`]).
     self_reboot: bool,
     /// When a bootloader first handed off to its app, sim ticks.
@@ -206,8 +208,8 @@ impl Track {
     }
 }
 
-struct LinkRig {
-    server: osc_adapter_core::link::LinkServer,
+struct AdapterRig {
+    server: osc_adapter_core::server::ProtocolServer,
     out: RecordLog,
     /// Where the bytes sent and not yet taken are in the bus controller's frame
     /// store: the start of a request.
@@ -215,11 +217,22 @@ struct LinkRig {
 }
 
 /// Records append verbatim (length-prefixed already): the sink IS the pipe's
-/// outbound byte stream. It always has room.
-struct RecordLog(Vec<u8>, [u8; osc_adapter_core::link::MAX_RESPONSE]);
+/// outbound byte stream. It has room while the bytes the client has not read
+/// leave a whole response free of `room` (see [`Sim::set_adapter_room`]).
+struct RecordLog(
+    Vec<u8>,
+    [u8; osc_adapter_core::server::MAX_RESPONSE],
+    Option<usize>,
+);
 
-impl osc_adapter_core::link::RecordSink for RecordLog {
+impl osc_adapter_core::server::RecordSink for RecordLog {
     fn record(&mut self, build: impl FnOnce(&mut [u8]) -> usize) -> bool {
+        if self
+            .2
+            .is_some_and(|room| self.0.len() + osc_adapter_core::server::MAX_RESPONSE > room)
+        {
+            return false;
+        }
         let n = build(&mut self.1);
         self.0.extend_from_slice(&self.1[..n]);
         true
@@ -241,7 +254,7 @@ impl Sim {
             host_free_at: 0,
             controller: None,
             bus_stall_until: 0,
-            link: None,
+            adapter: None,
             self_reboot: false,
             first_app_reset: None,
             data_jobs: true,
@@ -295,7 +308,7 @@ impl Sim {
     /// Submit one command to the attached engine (panics if none).
     pub fn bus_submit(
         &mut self,
-        cmd: osc_adapter_link::request::Command<'_>,
+        cmd: osc_bus_controller::command::Command<'_>,
     ) -> Result<(), osc_bus_controller::engine::SubmitError> {
         let h = self.controller.as_mut().expect("bus controller attached");
         // Clear of the frame the engine still sends from, so a submit it
@@ -322,6 +335,16 @@ impl Sim {
         self.core.borrow_mut().schedule(Event::Idle, until);
     }
 
+    /// The attached engine's edge capture (panics if no bus controller).
+    #[cfg(feature = "instrument")]
+    pub fn bus_edges(&mut self) -> &mut BusEdges {
+        self.controller
+            .as_mut()
+            .expect("bus controller attached")
+            .bus
+            .edges()
+    }
+
     /// Drain everything the engine yielded since the last call.
     pub fn bus_events(&mut self) -> Vec<BusEvent> {
         std::mem::take(
@@ -333,37 +356,40 @@ impl Sim {
         )
     }
 
-    /// Put the production link server in front of the attached engine
+    /// Put the production protocol server in front of the attached engine
     /// (panics if no bus controller). From here the pipe surface replaces
     /// `bus_submit`/`bus_events`.
-    pub fn attach_link(&mut self) {
+    pub fn attach_adapter(&mut self) {
         assert!(
             self.controller.is_some(),
-            "attach_link needs an attached bus controller"
+            "attach_adapter needs an attached bus controller"
         );
-        assert!(self.link.is_none(), "link already attached");
-        self.link = Some(LinkRig {
+        assert!(self.adapter.is_none(), "adapter already attached");
+        use osc_adapter_protocol::code::Features;
+        self.adapter = Some(AdapterRig {
             // Stands in for a LinkE: queued adapter requests go unserved.
-            server: osc_adapter_core::link::LinkServer::new(
-                osc_adapter_link::record::FEATURE_RAILS
-                    | osc_adapter_link::record::FEATURE_ADAPTER_IAP
-                    | osc_adapter_link::record::FEATURE_TINYBOOT,
-                osc_adapter_core::link::Rails {
+            server: osc_adapter_core::server::ProtocolServer::new(
+                Features::RAILS | Features::ADAPTER_IAP | Features::TINYBOOT,
+                osc_adapter_core::server::Rails {
                     present: 0b11,
                     boot: 0b11,
                 },
             ),
-            out: RecordLog(Vec::new(), [0; osc_adapter_core::link::MAX_RESPONSE]),
+            out: RecordLog(
+                Vec::new(),
+                [0; osc_adapter_core::server::MAX_RESPONSE],
+                None,
+            ),
             pending: 0..0,
         });
     }
 
-    /// Feed pipe bytes to the attached link server (panics if none). The
-    /// caller advances the wire with [`Self::run`]; records accumulate for
-    /// [`Self::link_recv`].
-    pub fn link_send(&mut self, bytes: &[u8]) {
+    /// Feed pipe bytes to the attached protocol server (panics if none).
+    /// The caller advances the wire with [`Self::run`]; records accumulate
+    /// for [`Self::adapter_recv`].
+    pub fn adapter_send(&mut self, bytes: &[u8]) {
         let h = self.controller.as_mut().expect("bus controller attached");
-        let rig = self.link.as_mut().expect("link attached");
+        let rig = self.adapter.as_mut().expect("adapter attached");
         // The adapter's pipe: the bytes go behind the start of a request
         // still held, else to the base, clear of the frame on the wire.
         let held = h.bus.held().map(|f| f.end());
@@ -393,7 +419,7 @@ impl Sim {
         rig.server.pump(&mut h.bus, &mut rig.out);
     }
 
-    /// Let `us` of quiet sim time pass (link mode's pipe pause): schedules
+    /// Let `us` of quiet sim time pass (adapter mode's pipe pause): schedules
     /// a no-op that far out and runs to it, so servo-side horizons that need
     /// wire silence (starve resync, protocol sec 3.4) actually elapse.
     pub fn idle(&mut self, us: u64) {
@@ -418,18 +444,37 @@ impl Sim {
     /// A new host session on the pipe (the adapter's USB bus reset,
     /// SET_CONFIGURATION or OPEN_SESSION): undelivered records drop and the
     /// server resets its session, as the chip's main loop does (panics if
-    /// no link).
-    pub fn link_reopen(&mut self) {
+    /// no adapter).
+    pub fn adapter_reopen(&mut self) {
         let h = self.controller.as_mut().expect("bus controller attached");
-        let rig = self.link.as_mut().expect("link attached");
+        let rig = self.adapter.as_mut().expect("adapter attached");
         rig.out.0.clear();
         rig.pending = rig.pending.end..rig.pending.end;
         rig.server.reset_session(&mut h.bus);
     }
 
-    /// Drain the outbound record byte stream (panics if no link).
-    pub fn link_recv(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.link.as_mut().expect("link attached").out.0)
+    /// Drain the outbound record byte stream (panics if no adapter). The
+    /// room it frees lets the server take the requests it held back, as the
+    /// adapter's main loop offers them again.
+    pub fn adapter_recv(&mut self) -> Vec<u8> {
+        let h = self.controller.as_mut().expect("bus controller attached");
+        let rig = self.adapter.as_mut().expect("adapter attached");
+        let got = std::mem::take(&mut rig.out.0);
+        let pending = rig.pending.clone();
+        let taken = rig
+            .server
+            .on_pipe(pending.clone(), &mut h.bus, &mut rig.out);
+        rig.pending = pending.start + taken..pending.end;
+        rig.server.pump(&mut h.bus, &mut rig.out);
+        got
+    }
+
+    /// Bound the outbound bytes the client has not read to `room`, as the
+    /// adapter's IN queue does: the server takes a request or an engine
+    /// event only while a whole response fits. `None` (the default) never
+    /// fills (panics if no adapter).
+    pub fn set_adapter_room(&mut self, room: Option<usize>) {
+        self.adapter.as_mut().expect("adapter attached").out.2 = room;
     }
 
     /// Add a servo with the default table seed at this id; returns its index.
@@ -1369,7 +1414,7 @@ impl Sim {
         });
     }
 
-    /// Poll the attached engine to exhaustion. Link mode routes through the
+    /// Poll the attached engine to exhaustion. Adapter mode routes through the
     /// production server (events leave as records); otherwise events copy
     /// out of the ring for the harness.
     fn bus_pump(&mut self) {
@@ -1379,7 +1424,7 @@ impl Sim {
         let Some(h) = self.controller.as_mut() else {
             return;
         };
-        if let Some(rig) = self.link.as_mut() {
+        if let Some(rig) = self.adapter.as_mut() {
             rig.server.pump(&mut h.bus, &mut rig.out);
             return;
         }
@@ -1407,7 +1452,7 @@ impl Sim {
                 Some(osc_bus_controller::engine::Event::WireDone { tick }) => {
                     h.events.push(BusEvent::WireDone { tick })
                 }
-                // Tinyboot replies reach a client through the link server
+                // Tinyboot replies reach a client through the protocol server
                 // above; the harness events carry osc only.
                 Some(osc_bus_controller::engine::Event::TbFrame { .. }) => {}
                 None => return,

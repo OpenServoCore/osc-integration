@@ -27,7 +27,9 @@ jobs:
         run: cargo build
       - name: cargo test
         run: cargo test
-      - name: cargo check --features bench
-        run: cargo check --features bench
+      - name: cargo check --features instrument
+        run: cargo check --features instrument
+      - name: cargo test --features instrument (adapter protocol)
+        run: cargo test --features instrument --test adapter_protocol
       - name: cargo test --features loop-margin (loop margins)
         run: cargo test --features loop-margin --test loop_margin

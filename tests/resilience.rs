@@ -600,7 +600,7 @@ fn rescue_reaches_a_marinated_servo() {
     assert_eq!(inst.result(), Some(ResultCode::Ok));
 }
 
-/// A tinyboot frame as the adapter lays it on the wire (link sec 7): sync,
+/// A tinyboot frame as the adapter lays it on the wire (adapter-protocol sec 8): sync,
 /// cmd, status, addr, flags, len, data, CRC-16/CCITT. Same-rate bytes with
 /// no break: at an osc servo they ring without a wake.
 fn tinyboot_frame(cmd: u8, data: &[u8]) -> Vec<u8> {

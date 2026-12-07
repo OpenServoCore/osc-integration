@@ -11,7 +11,7 @@ readme      = "README.md"
 osc-servo-core     = { git = "https://github.com/OpenServoCore/osc-servo-core", branch = "main", features = ["log"] }
 osc-servo-drivers  = { git = "https://github.com/OpenServoCore/osc-servo-drivers", branch = "main", features = ["log"] }
 osc-adapter-core   = { git = "https://github.com/OpenServoCore/osc-adapter-core", branch = "main" }
-osc-adapter-link   = { git = "https://github.com/OpenServoCore/osc-adapter-link", branch = "main" }
+osc-adapter-protocol = { git = "https://github.com/OpenServoCore/osc-adapter-protocol", branch = "main" }
 osc-bus-controller = { git = "https://github.com/OpenServoCore/osc-bus-controller", branch = "main" }
 osc-protocol           = "0.1"
 osc-servo-abi           = { git = "https://github.com/OpenServoCore/osc-servo-abi", branch = "main" }
@@ -22,7 +22,9 @@ tinyboot-protocol = "0.5.1"
 log = "0.4"
 
 [features]
-bench = ["osc-adapter-core/bench", "osc-bus-controller/bench"]
+# The adapter's instrument requests (adapter-protocol sec 9) and the sim's
+# staged edge captures.
+instrument = ["osc-adapter-core/instrument", "osc-adapter-protocol/instrument", "osc-bus-controller/bench"]
 # The loop-margin stimulus (kernel sec 2.7), for the tests that read the
 # loops' margins.
 loop-margin = ["osc-servo-core/loop-margin"]
