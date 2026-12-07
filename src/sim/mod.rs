@@ -311,9 +311,10 @@ impl Sim {
         cmd: osc_bus_controller::command::Command<'_>,
     ) -> Result<(), osc_bus_controller::engine::SubmitError> {
         let h = self.controller.as_mut().expect("bus controller attached");
-        let r =
-            osc_bus_controller::engine::stage(cmd, &mut h.bus, osc_bus_controller::engine::TB_HEAD)
-                .and_then(|req| h.bus.submit(req));
+        let r = h
+            .bus
+            .stage(cmd, osc_bus_controller::engine::TB_HEAD)
+            .and_then(|req| h.bus.submit(req));
         self.bus_pump();
         r
     }
