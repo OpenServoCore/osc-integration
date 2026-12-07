@@ -226,9 +226,9 @@ impl AdapterRig {
         bus: &mut osc_bus_controller::engine::BusController<bus_controller::SimBusProviders>,
     ) -> usize {
         #[cfg(feature = "instrument")]
-        let taken = self.server.on_pipe_instrumented(bytes, bus, &mut self.out);
+        let (taken, _) = self.server.on_pipe_instrumented(bytes, bus, &mut self.out);
         #[cfg(not(feature = "instrument"))]
-        let taken = self.server.on_pipe(bytes, bus, &mut self.out);
+        let (taken, _) = self.server.on_pipe(bytes, bus, &mut self.out);
         taken
     }
 }
