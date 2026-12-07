@@ -214,6 +214,11 @@ fn every_request_kind_ends_in_one_done_or_error() {
             } => assert!(!served, "kind {k:#04x}"),
             _ => assert!(served, "kind {k:#04x}: {got:?}"),
         }
+        if k == kind::ADAPTER_IAP {
+            // Its DONE is the last record of the session (adapter-protocol
+            // sec 5.3): the client opens a new one.
+            sim.adapter_reopen();
+        }
     }
 }
 
