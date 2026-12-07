@@ -357,23 +357,68 @@ impl UsartBaud for BusUsart {
 }
 
 /// The instrument side of the sim's bus controller.
-#[cfg(feature = "bench")]
+#[cfg(feature = "instrument")]
 pub mod bench {
+    use std::collections::VecDeque;
+
     use osc_bus_controller::traits::DRAIN_MAX;
     use osc_bus_controller::traits::EdgeCapture;
 
-    /// Edge capture has no sim model (hardware-stamped pin transitions are
-    /// silicon-only by nature): drains answer empty, honestly.
+    /// Edge capture has no wire model (hardware-stamped pin transitions are
+    /// silicon-only by nature): drains answer the ticks a test staged, empty
+    /// by default.
     #[derive(Default)]
-    pub struct BusEdges;
+    pub struct BusEdges {
+        falls: VecDeque<u16>,
+        rises: VecDeque<u16>,
+        /// A fall and its rise that land after the next rises read.
+        torn: Option<(u16, u16)>,
+    }
+
+    impl BusEdges {
+        /// Captures waiting in the two rings.
+        pub fn stage(&mut self, falls: &[u16], rises: &[u16]) {
+            self.falls.extend(falls);
+            self.rises.extend(rises);
+        }
+
+        /// An edge pair that lands between the two ring reads of the next
+        /// drain: after its rises are read, before its falls are.
+        pub fn land_during_next_drain(&mut self, fall: u16, rise: u16) {
+            self.torn = Some((fall, rise));
+        }
+    }
+
+    fn pop(ring: &mut VecDeque<u16>, out: &mut heapless::Vec<u16, DRAIN_MAX>, max: usize) {
+        while out.len() < max {
+            let Some(t) = ring.front() else {
+                return;
+            };
+            if out.push(*t).is_err() {
+                return;
+            }
+            ring.pop_front();
+        }
+    }
 
     impl EdgeCapture for BusEdges {
-        fn drain_falls(&mut self, _out: &mut heapless::Vec<u16, DRAIN_MAX>, _max: usize) {}
-        fn drain_rises(&mut self, _out: &mut heapless::Vec<u16, DRAIN_MAX>, _max: usize) {}
+        fn drain_falls(&mut self, out: &mut heapless::Vec<u16, DRAIN_MAX>, max: usize) {
+            pop(&mut self.falls, out, max);
+        }
+        fn drain_rises(&mut self, out: &mut heapless::Vec<u16, DRAIN_MAX>, max: usize) {
+            pop(&mut self.rises, out, max);
+            if let Some((fall, rise)) = self.torn.take() {
+                self.falls.push_back(fall);
+                self.rises.push_back(rise);
+            }
+        }
         fn overflow(&self) -> bool {
             false
         }
-        fn reset(&mut self) {}
+        fn reset(&mut self) {
+            self.falls.clear();
+            self.rises.clear();
+        }
     }
 }
 
@@ -386,7 +431,7 @@ impl Providers for SimBusProviders {
     type Tx = BusWire;
     type Baud = BusUsart;
     type Store = BusStore;
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "instrument")]
     type Edges = bench::BusEdges;
 }
 

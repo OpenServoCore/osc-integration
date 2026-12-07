@@ -8,7 +8,7 @@
 //! unpaced toward-faster baud migrations.
 //!
 //! These scenarios run on the SCRIPTED host with overlapping schedules: the
-//! link-mode client rig cannot hold a park across commands (every exchange
+//! adapter-mode client rig cannot hold a park across commands (every exchange
 //! runs the queue dry, which is unbounded quiet), so client-level suites
 //! only see the paced choreographies - by design, those are always clean.
 

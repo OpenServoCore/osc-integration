@@ -254,7 +254,7 @@ fn bus_controller_rescue_hold_switches_the_servo() {
             sim.set_line_sample_phase(phase);
             sim.idle(1_000);
             let start = sim.now_us() * T;
-            sim.bus_submit(osc_adapter_link::request::Command::Rescue)
+            sim.bus_submit(osc_bus_controller::command::Command::Rescue)
                 .unwrap();
             sim.run();
             let d = sim.rescue_declarations(s).first().map(|&t| t - start);
