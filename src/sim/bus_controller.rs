@@ -39,7 +39,7 @@ pub enum BusEvent {
     },
     Done(Terminal),
     /// An instrument wire op closed (raw send / burst / pulse). Never
-    /// produced without `bench`.
+    /// produced without `instrument`.
     WireDone {
         tick: u32,
     },
@@ -359,65 +359,76 @@ impl UsartBaud for BusUsart {
 /// The instrument side of the sim's bus controller.
 #[cfg(feature = "instrument")]
 pub mod bench {
+    use std::cell::RefCell;
     use std::collections::VecDeque;
 
-    use osc_bus_controller::traits::DRAIN_MAX;
     use osc_bus_controller::traits::EdgeCapture;
 
-    /// Edge capture has no wire model (hardware-stamped pin transitions are
-    /// silicon-only by nature): drains answer the ticks a test staged, empty
-    /// by default.
     #[derive(Default)]
-    pub struct BusEdges {
+    struct Captures {
         falls: VecDeque<u16>,
         rises: VecDeque<u16>,
         /// A fall and its rise that land after the next rises read.
         torn: Option<(u16, u16)>,
     }
 
+    std::thread_local! {
+        static CAPTURES: RefCell<Captures> = RefCell::default();
+    }
+
+    /// Edge capture has no wire model (hardware-stamped pin transitions are
+    /// silicon-only by nature): drains answer the ticks a test staged, empty
+    /// by default. A handle: every handle on a thread shares one set of
+    /// captures, as every handle on a chip shares its capture rings.
+    #[derive(Default)]
+    pub struct BusEdges;
+
     impl BusEdges {
         /// Captures waiting in the two rings.
         pub fn stage(&mut self, falls: &[u16], rises: &[u16]) {
-            self.falls.extend(falls);
-            self.rises.extend(rises);
+            CAPTURES.with_borrow_mut(|c| {
+                c.falls.extend(falls);
+                c.rises.extend(rises);
+            });
         }
 
         /// An edge pair that lands between the two ring reads of the next
         /// drain: after its rises are read, before its falls are.
         pub fn land_during_next_drain(&mut self, fall: u16, rise: u16) {
-            self.torn = Some((fall, rise));
+            CAPTURES.with_borrow_mut(|c| c.torn = Some((fall, rise)));
         }
     }
 
-    fn pop(ring: &mut VecDeque<u16>, out: &mut heapless::Vec<u16, DRAIN_MAX>, max: usize) {
-        while out.len() < max {
-            let Some(t) = ring.front() else {
-                return;
-            };
-            if out.push(*t).is_err() {
-                return;
-            }
-            ring.pop_front();
+    fn pop(ring: &mut VecDeque<u16>, out: &mut [u16]) -> usize {
+        let n = out.len().min(ring.len());
+        for (slot, t) in out.iter_mut().zip(ring.drain(..n)) {
+            *slot = t;
         }
+        n
     }
 
     impl EdgeCapture for BusEdges {
-        fn drain_falls(&mut self, out: &mut heapless::Vec<u16, DRAIN_MAX>, max: usize) {
-            pop(&mut self.falls, out, max);
+        fn drain_falls(&mut self, out: &mut [u16]) -> usize {
+            CAPTURES.with_borrow_mut(|c| pop(&mut c.falls, out))
         }
-        fn drain_rises(&mut self, out: &mut heapless::Vec<u16, DRAIN_MAX>, max: usize) {
-            pop(&mut self.rises, out, max);
-            if let Some((fall, rise)) = self.torn.take() {
-                self.falls.push_back(fall);
-                self.rises.push_back(rise);
-            }
+        fn drain_rises(&mut self, out: &mut [u16]) -> usize {
+            CAPTURES.with_borrow_mut(|c| {
+                let n = pop(&mut c.rises, out);
+                if let Some((fall, rise)) = c.torn.take() {
+                    c.falls.push_back(fall);
+                    c.rises.push_back(rise);
+                }
+                n
+            })
         }
         fn overflow(&self) -> bool {
             false
         }
         fn reset(&mut self) {
-            self.falls.clear();
-            self.rises.clear();
+            CAPTURES.with_borrow_mut(|c| {
+                c.falls.clear();
+                c.rises.clear();
+            });
         }
     }
 }
@@ -431,7 +442,10 @@ impl Providers for SimBusProviders {
     type Tx = BusWire;
     type Baud = BusUsart;
     type Store = BusStore;
-    #[cfg(feature = "instrument")]
+}
+
+#[cfg(feature = "instrument")]
+impl osc_bus_controller::traits::InstrumentProviders for SimBusProviders {
     type Edges = bench::BusEdges;
 }
 
