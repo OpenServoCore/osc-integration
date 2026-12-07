@@ -327,11 +327,12 @@ impl Sim {
         self.core.borrow_mut().schedule(Event::Idle, until);
     }
 
-    /// The attached engine's edge capture (panics if no bus controller).
+    /// A handle to the attached engine's edge capture (panics if no bus
+    /// controller).
     #[cfg(feature = "instrument")]
-    pub fn bus_edges(&mut self) -> &mut BusEdges {
+    pub fn bus_edges(&mut self) -> BusEdges {
         self.controller
-            .as_mut()
+            .as_ref()
             .expect("bus controller attached")
             .bus
             .edges()

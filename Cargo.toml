@@ -24,7 +24,7 @@ log = "0.4"
 [features]
 # The adapter's instrument requests (adapter-protocol sec 9) and the sim's
 # staged edge captures.
-instrument = ["osc-adapter-core/instrument", "osc-adapter-protocol/instrument", "osc-bus-controller/bench"]
+instrument = ["osc-adapter-core/instrument", "osc-adapter-protocol/instrument", "osc-bus-controller/instrument"]
 # The loop-margin stimulus (kernel sec 2.7), for the tests that read the
 # loops' margins.
 loop-margin = ["osc-servo-core/loop-margin"]
