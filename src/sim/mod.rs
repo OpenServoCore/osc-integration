@@ -29,7 +29,7 @@ use osc_servo_abi::table::telemetry::TickFlags;
 use osc_servo_core::budget::probe::BusProbe;
 use osc_servo_core::data_state::DataJob;
 use osc_servo_core::pos_lut::POINTS;
-use osc_servo_core::tel::STREAM_SAMPLES_MAX;
+use osc_servo_core::tel::ROWS_PER_FRAME;
 use osc_servo_core::{BaudRate, ControlTable, Reboot, TelemetryTick};
 use osc_servo_drivers::bus::LinkDiag;
 
@@ -1311,7 +1311,7 @@ impl Sim {
                 self.cpus[j].kernel_burst_start();
                 cost += c.pickup;
             }
-            let at = t.encoded % STREAM_SAMPLES_MAX as u32;
+            let at = t.encoded % ROWS_PER_FRAME as u32;
             if at == 1 {
                 cost += c.head;
             }
