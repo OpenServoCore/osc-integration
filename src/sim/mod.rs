@@ -1436,9 +1436,12 @@ impl Sim {
                     inst,
                     payload,
                 }) => {
-                    let (a, b) = payload.segments();
-                    let mut bytes = a.to_vec();
-                    bytes.extend_from_slice(b);
+                    // No sim time passes between the poll and the copy, so
+                    // an overrun here is a harness bug.
+                    let mut bytes = vec![0; payload.len()];
+                    payload
+                        .copy_to(&mut bytes)
+                        .expect("copied before the ring moves");
                     h.events.push(BusEvent::Status {
                         slot,
                         id: id.as_byte(),
