@@ -18,7 +18,7 @@ use osc_protocol::wire::{Id, Inst, Opcode, ResultCode};
 use osc_servo_abi::table::control::addr::lifecycle::GOAL_VELOCITY;
 use osc_servo_abi::table::control::addr::tel::{TEL_CHUNK0_ADDR, TEL_COUNT};
 use osc_servo_abi::table::telemetry::addr::{estimates, tick};
-use osc_servo_abi::tel::{RowCheck, STREAM_SAMPLES_MAX};
+use osc_servo_abi::tel::{ROWS_PER_FRAME, RowCheck};
 use osc_servo_core::BaudRate;
 use osc_servo_core::budget::{self, Body, Events, Frame, PHASES, Regime};
 use osc_servo_core::kernel::{self, phase};
@@ -498,7 +498,7 @@ fn tel_burst_at(
     let mut sim = Sim::new(rate);
     let s = sim.add_servo(ID);
     sim.set_handler_cost(s, HandlerCost::at_budget(Frame::Write));
-    let rows = TEL_FRAMES * STREAM_SAMPLES_MAX as u16;
+    let rows = TEL_FRAMES * ROWS_PER_FRAME as u16;
     let lane = KernelLane::at_budget(KernelLevel::AboveBus, motion);
     sim.set_kernel_lane(s, lane, start + 3 * rows as u64 * 50 + 10_000);
     sim.host_send_at(start, &write_at(TEL_CHUNK0_ADDR, &c.to_le_bytes()));
@@ -557,7 +557,7 @@ fn tel_rows_hold_one_ticks_values() {
         let mut sim = Sim::new(BaudRate::B3000000);
         let s = sim.add_servo(ID);
         sim.set_handler_cost(s, HandlerCost::at_budget(Frame::Write));
-        let rows = 20 * STREAM_SAMPLES_MAX as u16;
+        let rows = 20 * ROWS_PER_FRAME as u16;
         let lane = KernelLane::at_budget(KernelLevel::AboveBus, Motion::Moving);
         sim.set_kernel_lane(s, lane, start + 3 * rows as u64 * 50 + 10_000);
         sim.lose_tel_ticks(s, 40 + k as u32, 43 + k as u32);
@@ -771,7 +771,7 @@ fn config_burst(how: ConfigArm, k: u64) -> (Vec<WireFrame>, u16, KernelStats) {
     let mut sim = Sim::new(BaudRate::B3000000);
     let s = sim.add_servo(ID);
     sim.set_handler_cost(s, HandlerCost::at_budget(Frame::ConfigWrite));
-    let rows = TEL_FRAMES * STREAM_SAMPLES_MAX as u16;
+    let rows = TEL_FRAMES * ROWS_PER_FRAME as u16;
     let lane = KernelLane::at_budget(KernelLevel::AboveBus, Motion::Moving);
     sim.set_kernel_lane(s, lane, start + 3 * rows as u64 * 50 + 10_000);
     let mut t = exchange_at(

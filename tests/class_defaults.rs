@@ -8,7 +8,7 @@ use osc_integration::sim::{
     DEV_V006_DEFAULTS as DEFAULTS, DEV_V006_PROTECTION as PROTECTION, DEV_V006_SENSE as SENSE,
     DEV_V006_SENSE_EXT as SENSE_EXT,
 };
-use osc_servo_abi::table::config::STALL_TAU_TRIP_OFF;
+use osc_servo_abi::table::config::COLLISION_TRIP_OFF;
 use osc_servo_abi::table::telemetry::{FaultCode, FaultFlags, LimitFlags};
 use osc_servo_abi::units::{ShuntChain, current_counts};
 use osc_servo_core::board::protection_seed_from_sense;
@@ -65,7 +65,7 @@ fn virgin_openloop_run_never_collision_trips() {
     assert_eq!(
         sh.table
             .with_table(|t| t.config.limits.collision_trip_counts),
-        STALL_TAU_TRIP_OFF
+        COLLISION_TRIP_OFF
     );
     let mut k = kernel();
     let mut p = RlPlant::new(600);

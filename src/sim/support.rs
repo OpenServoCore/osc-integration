@@ -9,7 +9,7 @@ use osc_protocol::frame::Header;
 use osc_protocol::tel::stream_head;
 use osc_protocol::wire::{self, Id, Inst, Opcode, ResultCode};
 use osc_servo_abi::table::telemetry::TickFlags;
-use osc_servo_core::tel::{Chunks, STREAM_SAMPLES_MAX};
+use osc_servo_core::tel::{Chunks, ROWS_PER_FRAME};
 use osc_servo_core::{ControlTableCell, TelemetryTick};
 
 use super::WireFrame;
@@ -141,8 +141,8 @@ pub fn expect_tel_payload(chunks: Chunks, count: u32, seq: usize) -> Vec<u8> {
 /// exactly `rows`, in order, from tick 0 (a played-back track, sliced at
 /// its cursor).
 pub fn expect_tel_payload_rows(chunks: Chunks, rows: &[TelSample], seq: usize) -> Vec<u8> {
-    let a = seq * STREAM_SAMPLES_MAX;
-    let b = (a + STREAM_SAMPLES_MAX).min(rows.len());
+    let a = seq * ROWS_PER_FRAME;
+    let b = (a + ROWS_PER_FRAME).min(rows.len());
     let mut buf = stream_head(seq as u8, b == rows.len(), a as u16).to_vec();
     for (k, s) in rows[a..b].iter().enumerate() {
         buf.extend(tel_row(chunks, s, (a + k) as u32));
