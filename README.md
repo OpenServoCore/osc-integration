@@ -35,7 +35,7 @@ cargo test --features loop-margin --test loop_margin
 
 **The simulation has no CPU time by default.** Dispatch and CRC take no time in the simulator. Thus most tests check order and sequencing, and do not check wall-clock time. The tests that do model CPU time (the kernel lane, the bus handler costs, the telemetry lane) charge each cost at its maximum in the budget table of `osc_servo_core::budget`. Therefore the time in the simulation is an upper bound on the time on the chip. osc-bench tests wall-clock turnaround and clock drift on the hardware.
 
-**The firmware crates come from their `main` branches.** `Cargo.toml` takes them from git, and `Cargo.lock` pins the revision of each. `cargo update` moves the tests to the newest commits.
+**The firmware crates come from their `main` branches.** `Cargo.toml` takes them from git. The first build writes a `Cargo.lock` that pins the revision of each, and the repository does not track that file. `cargo update` moves the tests to the newest commits.
 
 **Board configs come from osc-servo-firmware.** Each board revision has a board config, `boards/<board>/<revision>.toml` in [osc-servo-firmware](https://github.com/OpenServoCore/osc-servo-firmware). This repository takes every file from its `osc-board-config` crate, and the simulated servos are seeded from them; the simulated servo is the osc-dev-v006 Rev. 2A board. A change to a board config reaches the simulation at the next `cargo update -p osc-board-config`. The `board_facts` and `board_files` tests check the simulated servo against the file.
 
@@ -47,6 +47,7 @@ KERNEL_TRACE_RECORD=1 cargo test --test kernel_trace
 
 ## Further reading
 
+- [Testing a change](https://openservocore.dev/tests.html) in the OpenServoCore book: every level of tests across the repositories, what each depends on and what to run for each kind of change.
 - [docs/testing.md](docs/testing.md): the three gears of testing (unit, simulation, hardware), how to run each, and the tests that pin each part of the firmware.
 - The [osc-protocol specification](https://github.com/OpenServoCore/osc-protocol/blob/main/docs/specification.md): the bus protocol the tests are written against.
 - [osc-servo-core](https://github.com/OpenServoCore/osc-servo-core): the kernel and its budget table.
